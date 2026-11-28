@@ -9,13 +9,29 @@ declare
   v_owner uuid;
   v_matches integer;
 begin
-  select count(*), min(u.id)
-    into v_matches, v_owner
+  -- COUNT FIRST, THEN READ THE ID.
+  -- This was `select count(*), min(u.id)`, and PostgreSQL has no min(uuid)
+  -- aggregate, so the whole file failed with "function min(uuid) does not
+  -- exist" before inserting anything. Counting and fetching separately keeps
+  -- the guarantee the aggregate was there for — refuse unless the owner
+  -- identity is unambiguous — without aggregating a uuid.
+  select count(*)
+    into v_matches
   from auth.users u
   join public.business_settings b on b.user_id = u.id
   where lower(u.email) = 'xxdadon25@gmail.com';
 
-  if v_matches <> 1 or v_owner is null then
+  if v_matches <> 1 then
+    raise exception 'owner_auth_business_identity_not_unique';
+  end if;
+
+  select u.id
+    into v_owner
+  from auth.users u
+  join public.business_settings b on b.user_id = u.id
+  where lower(u.email) = 'xxdadon25@gmail.com';
+
+  if v_owner is null then
     raise exception 'owner_auth_business_identity_not_unique';
   end if;
 

@@ -8,6 +8,19 @@ import { AGENT_FEATURES_ENABLED } from "@/lib/agentFeatureFlags";
 const money=n=>Number(n??0).toLocaleString("he-IL",{
   style:"currency",currency:"ILS",minimumFractionDigits:2,maximumFractionDigits:2,
 });
+// A phased rollout may install the commission LEDGER (migration 01) without the
+// manager bookkeeping RPCs 17 (record payout) and 18 (balance). PostgREST
+// answers a call to a function that does not exist with PGRST202, and throwing
+// on it took the whole screen down — including the ledger and the preview,
+// which do work. A missing RPC is "not installed yet", not a failure.
+export function isRpcNotInstalled(error) {
+  if (!error) return false;
+  return error.code === "PGRST202" ||
+    /Could not find the function|does not exist/i.test(error.message || "");
+}
+const tolerateMissing = (result) =>
+  isRpcNotInstalled(result?.error) ? { data: null, error: null, missing: true } : result;
+
 async function loadCommissionAdmin(agentId) {
  const [agents,ledger,payouts,preview,balance]=await Promise.all([
   supabase.from("sales_agent_profiles")
@@ -26,12 +39,16 @@ async function loadCommissionAdmin(agentId) {
   agentId?supabase.rpc("sales_agent_commission_balance",{p_agent_id:agentId})
     :Promise.resolve({data:[],error:null}),
  ]);
- for(const result of [agents,ledger,payouts,preview,balance]){
+ const previewR=tolerateMissing(preview), balanceR=tolerateMissing(balance);
+ for(const result of [agents,ledger,payouts,previewR,balanceR]){
    if(result.error)throw result.error;
  }
  return {agents:agents.data??[],ledger:ledger.data??[],
-   payouts:payouts.data??[],preview:preview.data??[],
-   balance:(Array.isArray(balance.data)?balance.data[0]:balance.data)??null};
+   payouts:payouts.data??[],preview:previewR.data??[],
+   balance:(Array.isArray(balanceR.data)?balanceR.data[0]:balanceR.data)??null,
+   // Which staged migrations are not installed, so the screen can say so
+   // instead of showing zeroes that look like real figures.
+   missing:{preview:!!previewR.missing,balance:!!balanceR.missing}};
 }
 export default function AgentCommissionAdmin(){
  const {crmRole}=useAuth();
@@ -92,6 +109,8 @@ export default function AgentCommissionAdmin(){
        p_period_month:month+"-01",p_amount:amountNum,
        p_recorder_label:recorder,p_notes:notes.trim()||null,
      });
+     if(isRpcNotInstalled(error)){
+       toast.error("רישום תשלומי עמלה לא מותקן בשרת (מיגרציה 17).");return;}
      if(error)throw error;
      toast.success("תועד תשלום עמלה שכבר בוצע. לא בוצעה העברה כספית.");
      setAmount("");setMonth("");setRecorder("");setConfirmed(false);setNotes("");
@@ -124,11 +143,16 @@ export default function AgentCommissionAdmin(){
      {q.error&&<p role="alert" className="text-red-700">
        לא ניתן לטעון רישומי עמלות.
      </p>}
+     {data?.missing?.balance&&<p role="status" className="text-amber-800 text-sm">
+       חישוב היתרה אינו מותקן בשרת (מיגרציה 18). הרישומים למטה אמיתיים;
+       שורת היתרה ורישום תשלום עמלה אינם זמינים עד להחלתה.
+     </p>}
      {agentId&&data&&!q.error&&<>
        <div className="grid gap-3 sm:grid-cols-3">
          <Summary label="עמלה מצטברת ברישום" value={money(earned)}/>
          <Summary label="עמלות שתועדו כשולמו" value={money(paid)}/>
-         <Summary label="יתרה לאחר קיזוזים" value={money(balance)}/>
+         <Summary label="יתרה לאחר קיזוזים"
+           value={data?.missing?.balance?"לא מותקן":money(balance)}/>
        </div>
        <button type="button" disabled={busy} onClick={reconcile}
          className="rounded-lg bg-slate-800 text-white px-4 py-2 disabled:opacity-50">
@@ -140,7 +164,7 @@ export default function AgentCommissionAdmin(){
        </p>
      </>}
    </section>
-   {agentId&&data&&!q.error&&<>
+   {agentId&&data&&!q.error&&!data?.missing?.balance&&<>
      <section className="rounded-xl border bg-white p-4 space-y-3">
        <h2 className="font-bold">רישום תשלום עמלה שכבר בוצע</h2>
        <form className="space-y-3" onSubmit={recordPayout}>

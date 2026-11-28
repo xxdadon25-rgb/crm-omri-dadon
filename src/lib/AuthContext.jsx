@@ -52,13 +52,11 @@ export const AuthProvider = ({ children }) => {
         .maybeSingle();
       if (revision !== authRevision.current) return;
       let role = resolveCrmRole({ verifiedManager: !staffError && !!staffRecord });
-      // Preview-only, fail-closed onboarding: the invited user can open the
-      // empty CRM shell, never legacy manager pages or agent data screens.
-      // This is NOT an authorization grant. Server-side RLS remains mandatory.
-      if (!role && u.email?.toLowerCase() === 'a.d.shivuk555@gmail.com') {
-        applyRole('agent_pending');
-        return;
-      }
+      // NO ADDRESS DECIDES A ROLE. An email is not a server-controlled record:
+      // it is whatever the account happens to hold, it grants before any
+      // lookup runs, and it has to be redeployed to be revoked. Every role
+      // below comes from a row the server owns — staff_members, or an ACTIVE
+      // sales_agent_profiles record.
       if (!role && AGENT_ACCESS_ENABLED) {
         const { data: agentProfile, error: agentError } = await supabase
           .from('sales_agent_profiles')

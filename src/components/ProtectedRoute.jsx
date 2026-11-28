@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { canAccessCrmRoute } from '@/lib/agentPermissions';
 import { useAuth } from '@/lib/AuthContext';
+import { isRecoveryPending } from '@/lib/passwordRecovery';
 import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 
 const DefaultFallback = () => (
@@ -19,6 +20,14 @@ export default function ProtectedRoute({ fallback = <DefaultFallback />, unauthe
       checkUserAuth();
     }
   }, [authChecked, isLoadingAuth, checkUserAuth]);
+
+  // A RECOVERY SESSION IS NOT AN ENTRY TICKET. The link produces a valid
+  // session before any password has been chosen, so this check comes before
+  // every other one — including the loading state, which would otherwise let
+  // the first render through on a later pass.
+  if (isRecoveryPending()) {
+    return <Navigate to="/reset-password" replace />;
+  }
 
   if (isLoadingAuth || !authChecked || isStaff === null) {
     return fallback;

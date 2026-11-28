@@ -6,6 +6,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Lock, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react";
 import AuthLayout from "@/components/AuthLayout";
+import { isRecoveryPending, clearRecovery } from "@/lib/passwordRecovery";
+
+// Supabase's own floor is 6. Stated here so the form refuses before the server
+// does, rather than turning a policy into a confusing English API error.
+const MIN_PASSWORD = 6;
 
 export default function ResetPassword() {
   const [ready, setReady] = useState(false);       // Supabase session from recovery link
@@ -15,17 +20,36 @@ export default function ResetPassword() {
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
 
-  // Supabase puts the recovery token in the URL hash and fires PASSWORD_RECOVERY
+  // READINESS CANNOT DEPEND ON CATCHING THE EVENT.
+  // detectSessionInUrl consumes the recovery token while the Supabase client is
+  // being created — which happens when AuthContext is imported, before this
+  // page mounts. PASSWORD_RECOVERY has therefore usually already fired by the
+  // time this subscription exists, and waiting for it showed "invalid link" on
+  // a link that was perfectly valid.
+  //
+  // So: the flag says a recovery hand-off arrived (set from the URL at startup),
+  // and getSession confirms the token really did produce a session. The event is
+  // still honoured, for the case where this page loads first.
   useEffect(() => {
+    let alive = true;
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") setReady(true);
     });
-    return () => subscription.unsubscribe();
+    if (isRecoveryPending()) {
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        if (alive && session) setReady(true);
+      });
+    }
+    return () => { alive = false; subscription.unsubscribe(); };
   }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    if (newPassword.length < MIN_PASSWORD) {
+      setError(`הסיסמה חייבת להכיל לפחות ${MIN_PASSWORD} תווים`);
+      return;
+    }
     if (newPassword !== confirmPassword) {
       setError("הסיסמאות אינן תואמות");
       return;
@@ -34,6 +58,12 @@ export default function ResetPassword() {
     try {
       const { error: err } = await supabase.auth.updateUser({ password: newPassword });
       if (err) throw err;
+      // THE FLOW IS OVER ONLY NOW. The flag is what keeps the recovery session
+      // out of the application, so it is cleared only after the password has
+      // actually changed — and the session is ended, so the new password is
+      // used to sign in rather than the link.
+      clearRecovery();
+      await supabase.auth.signOut();
       setDone(true);
       setTimeout(() => (window.location.href = "/login"), 2000);
     } catch (err) {
@@ -57,7 +87,8 @@ export default function ResetPassword() {
         icon={AlertTriangle}
         title="קישור לא תקין"
         subtitle="קישור איפוס הסיסמה חסר או לא תקין"
-        footer={<Link to="/forgot-password" className="text-primary font-medium hover:underline">בקש קישור חדש</Link>}
+        footer={<Link to="/forgot-password" onClick={() => { clearRecovery(); }}
+          className="text-primary font-medium hover:underline">בקש קישור חדש</Link>}
       >
         <p className="text-sm text-foreground text-center">
           הקישור שבו השתמשת נראה לא שלם. בקש אימייל חדש לאיפוס סיסמה.
@@ -91,6 +122,14 @@ export default function ResetPassword() {
         <Button type="submit" className="w-full h-12 font-medium" disabled={loading}>
           {loading ? <><Loader2 className="w-4 h-4 ml-2 animate-spin" />מאפס...</> : "אפס סיסמה"}
         </Button>
+        {/* An unfinished recovery blocks the application by design, so it needs
+            a way out that is not "close the tab". This ends the recovery
+            session without changing any password. */}
+        <button type="button" className="w-full text-sm text-muted-foreground hover:underline"
+          onClick={async () => { clearRecovery(); await supabase.auth.signOut();
+                                 window.location.href = "/login"; }}>
+          ביטול וחזרה להתחברות
+        </button>
       </form>
     </AuthLayout>
   );
