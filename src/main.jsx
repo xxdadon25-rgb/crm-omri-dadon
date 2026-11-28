@@ -1,3 +1,6 @@
+// FIRST, before any module can create the Supabase client: the recovery token
+// lives in the URL only until detectSessionInUrl consumes it.
+import '@/lib/passwordRecovery'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from '@/App.jsx'
