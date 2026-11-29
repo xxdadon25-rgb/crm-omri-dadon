@@ -11,13 +11,30 @@ alter table public.sales_agent_margin_exceptions
     unique references public.orders(id) on delete restrict,
   add column if not exists created_order_at timestamptz;
 
-alter table public.sales_agent_margin_exceptions
-  add constraint sales_agent_exception_creation_consistency
-  check (
-    (created_order_id is null and created_order_at is null) or
-    (created_order_id is not null and created_order_at is not null
-      and status='approved')
-  );
+-- RE-RUNNABLE. ADD CONSTRAINT has no IF NOT EXISTS, so applying this file a
+-- second time aborted the whole transaction with 42710 and silently left the
+-- functions below at their previous definitions. The guard makes a re-run a
+-- no-op instead of a rollback.
+do $add_consistency$
+begin
+  if not exists (
+    select 1 from pg_constraint c
+    join pg_class t on t.oid = c.conrelid
+    join pg_namespace n on n.oid = t.relnamespace
+    where n.nspname = 'public'
+      and t.relname = 'sales_agent_margin_exceptions'
+      and c.conname = 'sales_agent_exception_creation_consistency'
+  ) then
+    alter table public.sales_agent_margin_exceptions
+      add constraint sales_agent_exception_creation_consistency
+      check (
+        (created_order_id is null and created_order_at is null) or
+        (created_order_id is not null and created_order_at is not null
+          and status='approved')
+      );
+  end if;
+end
+$add_consistency$;
 
 create or replace function public.sales_agent_create_approved_exception_order(
   p_exception_id uuid,
