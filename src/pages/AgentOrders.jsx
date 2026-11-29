@@ -51,9 +51,10 @@ async function loadAgentCustomers() {
   return data??[];
 }
 async function loadAgentExceptions() {
-  const { data, error }=await supabase.from("sales_agent_margin_exceptions")
-    .select("id,customer_id,margin_pct,status,reason,requested_at,created_order_id")
-    .order("requested_at",{ascending:false}).limit(50);
+  // Through the shielded reader. An exception request stores a cost snapshot
+  // in order_payload, and margin_pct is the profitability figure the margin
+  // RPC withholds — so the agent no longer selects these rows directly.
+  const { data, error }=await supabase.rpc("sales_agent_my_exception_requests");
   if(error)throw error;
   return data??[];
 }
@@ -442,8 +443,13 @@ export default function AgentOrders() {
         {exceptionQ.data?.map(ex=><div key={ex.id} className="border-t py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
           <div>
             <strong>{currentCustomers[ex.customer_id]??"לקוח"}</strong>
-            <span className="text-slate-600"> · רווחיות {Number(ex.margin_pct).toFixed(2)}% · </span>
+            {/* The margin used to be shown here. It is the profitability of the
+                owner's goods, and it is withheld from the agent for the same
+                reason the cost is: margin and revenue together give the cost.
+                The request's STATE is what the agent needs, and it is here. */}
+            <span className="text-slate-600"> · </span>
             <span>{ex.created_order_id?"נוצרה הזמנה":ex.status==="approved"?"אושר":ex.status==="rejected"?"נדחה":"ממתין לאישור"}</span>
+            {ex.reason&&<span className="text-slate-500"> · {ex.reason}</span>}
           </div>
           {ex.status==="approved"&&!ex.created_order_id&&
             <button type="button" disabled={busy} onClick={()=>completeApproved(ex)}

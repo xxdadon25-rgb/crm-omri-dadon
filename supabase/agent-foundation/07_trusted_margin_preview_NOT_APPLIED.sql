@@ -11,7 +11,7 @@
 -- fully equivalent server support, store trusted packaging evidence first.
 begin;
 
-create or replace function public.sales_agent_check_order_margin(
+create or replace function public.sales_agent_check_order_margin_internal(
   p_customer_id uuid,
   p_items jsonb,
   p_document_discount_net numeric default 0
@@ -158,25 +158,65 @@ begin
 
   if v_sales_agorot <= 0 then raise exception 'no_net_revenue'; end if;
   v_margin := (v_sales_agorot-v_cost_agorot)::numeric*100/v_sales_agorot;
-  -- THE VERDICT IS FOR THE AGENT; THE COST IS NOT.
-  -- net_cost is the purchase cost of the order, and margin_percent yields it
-  -- exactly once the revenue is known, so both are withheld unless the caller
-  -- is the manager. The agent still learns everything it needs to act on:
-  -- whether the order is allowed, whether it needs an exception, and why.
+  -- The full result, for the SECURITY DEFINER callers that enforce the rule
+  -- and record an exception. The agent reaches this only through the wrapper
+  -- at the bottom of this file, which withholds the cost and the margin.
   return query select
     (v_sales_agorot-v_cost_agorot)*100 >= 40*v_sales_agorot,
     (v_sales_agorot-v_cost_agorot)*100 < 40*v_sales_agorot,
-    case when public.sales_agent_is_manager(v_owner) then round(v_margin,6) end,
+    round(v_margin,6),
     v_sales_agorot::numeric/100,
-    case when public.sales_agent_is_manager(v_owner) then v_cost_agorot::numeric/100 end,
+    v_cost_agorot::numeric/100,
     case when (v_sales_agorot-v_cost_agorot)*100 >= 40*v_sales_agorot
       then null::text else 'manager_exception_required'::text end;
 end;
 $$;
-revoke all on function public.sales_agent_check_order_margin(uuid,jsonb,numeric)
+revoke all on function public.sales_agent_check_order_margin_internal(uuid,jsonb,numeric)
   from public,anon,authenticated;
+-- NOT granted: sales_agent_check_order_margin_internal returns the purchase cost and the margin,
+-- so only the SECURITY DEFINER callers below may reach it.
+revoke all on function public.sales_agent_check_order_margin_internal(uuid,jsonb,numeric) from public, anon, authenticated;
+-- ---------------------------------------------------------------------------
+-- THE AGENT-FACING WRAPPER.
+--
+-- The internal function above returns the purchase cost and the margin,
+-- because 08, 10, 11 and 21 need them to enforce the 40% rule and to record
+-- an exception request. An AGENT must get the verdict without the figures:
+-- margin and revenue together give the cost exactly, so the margin is a cost
+-- disclosure, not a softer one.
+--
+-- An earlier attempt suppressed the two columns inside the shared function.
+-- That silently broke every internal consumer — 10 stores margin_pct, which
+-- is NOT NULL, so an agent could no longer even request a manager exception.
+-- The split keeps both needs honest: one body, two doors.
+-- ---------------------------------------------------------------------------
+create or replace function public.sales_agent_check_order_margin(
+  p_customer_id uuid,
+  p_items jsonb,
+  p_document_discount_net numeric default 0
+)
+returns table (
+  allowed boolean,
+  needs_manager_exception boolean,
+  margin_percent numeric,
+  net_revenue numeric,
+  net_cost numeric,
+  rejection_code text
+)
+language sql stable security definer
+set search_path = ''
+as $public$
+  select i.allowed, i.needs_manager_exception,
+         null::numeric, i.net_revenue, null::numeric, i.rejection_code
+  from public.sales_agent_check_order_margin_internal(
+         p_customer_id, p_items, p_document_discount_net) i;
+$public$;
+
+revoke all on function public.sales_agent_check_order_margin(uuid,jsonb,numeric)
+  from public, anon, authenticated;
 grant execute on function public.sales_agent_check_order_margin(uuid,jsonb,numeric)
   to authenticated;
+
 commit;
 
 -- Mandatory restored-DB tests before deployment: parity with documentProfit

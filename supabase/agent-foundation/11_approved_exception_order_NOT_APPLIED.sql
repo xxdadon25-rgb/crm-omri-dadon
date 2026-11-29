@@ -11,13 +11,30 @@ alter table public.sales_agent_margin_exceptions
     unique references public.orders(id) on delete restrict,
   add column if not exists created_order_at timestamptz;
 
-alter table public.sales_agent_margin_exceptions
-  add constraint sales_agent_exception_creation_consistency
-  check (
-    (created_order_id is null and created_order_at is null) or
-    (created_order_id is not null and created_order_at is not null
-      and status='approved')
-  );
+-- RE-RUNNABLE. ADD CONSTRAINT has no IF NOT EXISTS, so applying this file a
+-- second time aborted the whole transaction with 42710 and silently left the
+-- functions below at their previous definitions. The guard makes a re-run a
+-- no-op instead of a rollback.
+do $add_consistency$
+begin
+  if not exists (
+    select 1 from pg_constraint c
+    join pg_class t on t.oid = c.conrelid
+    join pg_namespace n on n.oid = t.relnamespace
+    where n.nspname = 'public'
+      and t.relname = 'sales_agent_margin_exceptions'
+      and c.conname = 'sales_agent_exception_creation_consistency'
+  ) then
+    alter table public.sales_agent_margin_exceptions
+      add constraint sales_agent_exception_creation_consistency
+      check (
+        (created_order_id is null and created_order_at is null) or
+        (created_order_id is not null and created_order_at is not null
+          and status='approved')
+      );
+  end if;
+end
+$add_consistency$;
 
 create or replace function public.sales_agent_create_approved_exception_order(
   p_exception_id uuid,
@@ -72,6 +89,28 @@ begin
       and o.user_id=v_owner
       and o.customer_id=v_request.customer_id;
     if not found then raise exception 'exception_order_missing'; end if;
+  -- COST NEVER LEAVES WITH THE RESPONSE. The row is STORED with its line
+  -- costs, which the owner's own profit reports need; the copy handed back to
+  -- the agent has them removed. Same key list as sales_agent_order_history,
+  -- top level and inside packaging: a production line carries buy_level and
+  -- packaging.buy_price_level, so a flat strip would leave the cost basis
+  -- readable. One array delete, because search_path is pinned to '' and an
+  -- untyped literal is ambiguous across jsonb's minus operators.
+  v_order.items := coalesce((
+    select pg_catalog.jsonb_agg(
+             case when jsonb_typeof(line -> 'packaging') = 'object'
+               then (line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                  'profit','margin','margin_pct','profit_pct',
+                                  'buy_price_level','base_cost']::text[])
+                    || pg_catalog.jsonb_build_object('packaging',
+                         (line -> 'packaging') - array['buy_price_level','buy_price','cost']::text[])
+               else line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                 'profit','margin','margin_pct','profit_pct',
+                                 'buy_price_level','base_cost']::text[]
+             end order by ord)
+    from pg_catalog.jsonb_array_elements(coalesce(v_order.items,'[]'::jsonb))
+         with ordinality as t(line, ord)
+  ), '[]'::jsonb);
     return v_order;
   end if;
 
@@ -124,7 +163,7 @@ begin
   -- normal order writer. Approved exception is only valid while still below
   -- 40% and pricing inputs are IDENTICAL to what manager reviewed.
   select * into v_calc
-  from public.sales_agent_check_order_margin(v_customer.id,v_items,0);
+  from public.sales_agent_check_order_margin_internal(v_customer.id,v_items,0);
   if v_calc.needs_manager_exception is distinct from true
   then raise exception 'exception_margin_changed'; end if;
 

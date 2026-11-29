@@ -127,6 +127,28 @@ begin
     if not public.sales_agent_same_order_request(
       v_order,p_customer_id,p_items,p_document_discount_net,p_notes
     ) then raise exception 'order_request_payload_changed'; end if;
+  -- COST NEVER LEAVES WITH THE RESPONSE. The row is STORED with its line
+  -- costs, which the owner's own profit reports need; the copy handed back to
+  -- the agent has them removed. Same key list as sales_agent_order_history,
+  -- top level and inside packaging: a production line carries buy_level and
+  -- packaging.buy_price_level, so a flat strip would leave the cost basis
+  -- readable. One array delete, because search_path is pinned to '' and an
+  -- untyped literal is ambiguous across jsonb's minus operators.
+  v_order.items := coalesce((
+    select pg_catalog.jsonb_agg(
+             case when jsonb_typeof(line -> 'packaging') = 'object'
+               then (line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                  'profit','margin','margin_pct','profit_pct',
+                                  'buy_price_level','base_cost']::text[])
+                    || pg_catalog.jsonb_build_object('packaging',
+                         (line -> 'packaging') - array['buy_price_level','buy_price','cost']::text[])
+               else line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                 'profit','margin','margin_pct','profit_pct',
+                                 'buy_price_level','base_cost']::text[]
+             end order by ord)
+    from pg_catalog.jsonb_array_elements(coalesce(v_order.items,'[]'::jsonb))
+         with ordinality as t(line, ord)
+  ), '[]'::jsonb);
     return v_order;
   end if;
 
@@ -150,6 +172,28 @@ begin
     if not public.sales_agent_same_order_request(
       v_order,p_customer_id,p_items,p_document_discount_net,p_notes
     ) then raise exception 'order_request_payload_changed'; end if;
+  -- COST NEVER LEAVES WITH THE RESPONSE. The row is STORED with its line
+  -- costs, which the owner's own profit reports need; the copy handed back to
+  -- the agent has them removed. Same key list as sales_agent_order_history,
+  -- top level and inside packaging: a production line carries buy_level and
+  -- packaging.buy_price_level, so a flat strip would leave the cost basis
+  -- readable. One array delete, because search_path is pinned to '' and an
+  -- untyped literal is ambiguous across jsonb's minus operators.
+  v_order.items := coalesce((
+    select pg_catalog.jsonb_agg(
+             case when jsonb_typeof(line -> 'packaging') = 'object'
+               then (line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                  'profit','margin','margin_pct','profit_pct',
+                                  'buy_price_level','base_cost']::text[])
+                    || pg_catalog.jsonb_build_object('packaging',
+                         (line -> 'packaging') - array['buy_price_level','buy_price','cost']::text[])
+               else line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                 'profit','margin','margin_pct','profit_pct',
+                                 'buy_price_level','base_cost']::text[]
+             end order by ord)
+    from pg_catalog.jsonb_array_elements(coalesce(v_order.items,'[]'::jsonb))
+         with ordinality as t(line, ord)
+  ), '[]'::jsonb);
     return v_order;
   end if;
 
@@ -168,7 +212,7 @@ begin
   order by p.id for share;
 
   select * into v_margin
-  from public.sales_agent_check_order_margin(
+  from public.sales_agent_check_order_margin_internal(
     p_customer_id,p_items,p_document_discount_net
   );
   if v_margin.allowed is distinct from true then

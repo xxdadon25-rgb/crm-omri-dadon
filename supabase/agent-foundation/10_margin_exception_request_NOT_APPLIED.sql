@@ -36,7 +36,7 @@ begin
   where auth_user_id=v_agent and is_active=true for share;
   if v_owner is null then raise exception 'agent_not_active'; end if;
 
-  select * into v_calc from public.sales_agent_check_order_margin(
+  select * into v_calc from public.sales_agent_check_order_margin_internal(
     p_customer_id,p_items,0
   );
   if v_calc.needs_manager_exception is distinct from true then

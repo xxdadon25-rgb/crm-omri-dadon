@@ -2,7 +2,7 @@
 -- It NEVER permits saving an order, consuming an exception, or reducing stock.
 -- The existing agent order RPCs continue to reject total overrides.
 begin;
-create or replace function public.sales_agent_preview_manual_total(
+create or replace function public.sales_agent_preview_manual_total_internal(
  p_customer_id uuid,
  p_items jsonb,
  p_total_gross numeric
@@ -34,7 +34,7 @@ begin
  -- The trusted margin RPC validates active agent, assigned customer,
  -- original line sums, current product costs, agent-only blocks and packaging.
  select * into v_base
- from public.sales_agent_check_order_margin(p_customer_id,p_items,0);
+ from public.sales_agent_check_order_margin_internal(p_customer_id,p_items,0);
  if not found then raise exception 'margin_result_missing'; end if;
 
  if p_total_gross is null or p_total_gross<=0
@@ -76,8 +76,46 @@ begin
    v_adjust,v_vat,p_total_gross;
 end;
 $manual_total$;
-revoke all on function public.sales_agent_preview_manual_total(uuid,jsonb,numeric)
+revoke all on function public.sales_agent_preview_manual_total_internal(uuid,jsonb,numeric)
  from public,anon,authenticated;
+-- NOT granted: the internal preview returns the cost and the margin.
+revoke all on function public.sales_agent_preview_manual_total_internal(uuid,jsonb,numeric)
+  from public, anon, authenticated;
+-- ---------------------------------------------------------------------------
+-- THE AGENT-FACING WRAPPER, for the same reason as in 07: the manual-total
+-- preview tells the agent whether the total it typed is allowed, and nothing
+-- about what the goods cost. 22 calls the internal one, because it has to
+-- record the margin on the exception request.
+-- ---------------------------------------------------------------------------
+create or replace function public.sales_agent_preview_manual_total(
+ p_customer_id uuid,
+ p_items jsonb,
+ p_total_gross numeric
+)
+returns table (
+ allowed boolean,
+ needs_manager_exception boolean,
+ margin_percent numeric,
+ effective_net_revenue numeric,
+ net_cost numeric,
+ goods_subtotal_net numeric,
+ taxable_adjustment_net numeric,
+ vat_amount numeric,
+ total_gross numeric
+)
+language sql stable security definer
+set search_path = ''
+as $public$
+  select i.allowed, i.needs_manager_exception, null::numeric,
+         i.effective_net_revenue, null::numeric, i.goods_subtotal_net,
+         i.taxable_adjustment_net, i.vat_amount, i.total_gross
+  from public.sales_agent_preview_manual_total_internal(
+         p_customer_id, p_items, p_total_gross) i;
+$public$;
+
+revoke all on function public.sales_agent_preview_manual_total(uuid,jsonb,numeric)
+  from public, anon, authenticated;
 grant execute on function public.sales_agent_preview_manual_total(uuid,jsonb,numeric)
- to authenticated;
+  to authenticated;
+
 commit;
