@@ -219,6 +219,28 @@ begin
   update public.business_settings set order_counter=v_number
   where id=v_settings.id;
 
+  -- COST NEVER LEAVES WITH THE RESPONSE. The row is STORED with its line
+  -- costs, which the owner's own profit reports need; the copy handed back to
+  -- the agent has them removed. Same key list as sales_agent_order_history,
+  -- top level and inside packaging: a production line carries buy_level and
+  -- packaging.buy_price_level, so a flat strip would leave the cost basis
+  -- readable. One array delete, because search_path is pinned to '' and an
+  -- untyped literal is ambiguous across jsonb's minus operators.
+  v_order.items := coalesce((
+    select pg_catalog.jsonb_agg(
+             case when jsonb_typeof(line -> 'packaging') = 'object'
+               then (line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                  'profit','margin','margin_pct','profit_pct',
+                                  'buy_price_level','base_cost']::text[])
+                    || pg_catalog.jsonb_build_object('packaging',
+                         (line -> 'packaging') - array['buy_price_level','buy_price','cost']::text[])
+               else line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                 'profit','margin','margin_pct','profit_pct',
+                                 'buy_price_level','base_cost']::text[]
+             end order by ord)
+    from pg_catalog.jsonb_array_elements(coalesce(v_order.items,'[]'::jsonb))
+         with ordinality as t(line, ord)
+  ), '[]'::jsonb);
   return v_order;
 end;
 $$;

@@ -15,6 +15,13 @@ export const agentMoney = value => {
  */
 export function agentProductCanBeOrdered(product) {
   if (!product || product.is_active === false) return false;
+  // THE SERVER DECIDES, because the decision is made from the purchase cost
+  // and an agent session must never hold one. sales_agent_catalog returns
+  // `orderable`; this used to compute the same thing from product.buy_price,
+  // which meant the cost had to be sent to the browser to hide a few rows.
+  if (typeof product.orderable === "boolean") return product.orderable;
+  // A caller that still has costs — the owner's own screens — keeps the
+  // original rule, so nothing of theirs changes.
   const cost = Number(product.buy_price);
   const catalogSale = Number(product.sell_price);
   if (product.buy_price == null || !Number.isFinite(cost) || cost <= 0) return false;

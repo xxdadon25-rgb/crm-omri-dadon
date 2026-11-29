@@ -7,11 +7,12 @@ import { AGENT_FEATURES_ENABLED } from "@/lib/agentFeatureFlags";
 async function loadAgentDashboard(){
   const [customers,orders,pendingDeliveries,invoices,exceptions,commissions] = await Promise.all([
     supabase.from("customers").select("id",{count:"exact",head:true}),
-    supabase.from("orders").select("id",{count:"exact",head:true}),
-    // Count ALL outstanding deliveries at the database; do not silently
-    // undercount when more than 500 orders are visible to the agent.
-    supabase.from("orders").select("id",{count:"exact",head:true})
-      .or("fulfilled.is.null,fulfilled.eq.false"),
+    // Orders come through the shielded reader: the agent's direct read of
+    // public.orders was removed because its items carry purchase costs.
+    supabase.rpc("sales_agent_order_history",{p_customer_id:null}),
+    // Unbounded and computed at the database, as before: only the path
+    // changed, because the direct read of orders had to go.
+    supabase.rpc("sales_agent_open_delivery_count"),
     supabase.from("invoices").select("id",{count:"exact",head:true}),
     supabase.from("sales_agent_margin_exceptions")
       .select("id,status",{count:"exact"}).eq("status","pending").limit(500),
@@ -23,9 +24,9 @@ async function loadAgentDashboard(){
   const eligible=(commissions.data??[]).filter(x=>x.review_reason===null);
   return {
     customers:customers.count??0,
-    orders:orders.count??0,
+    orders:(orders.data??[]).length,
     invoices:invoices.count??0,
-    pendingDeliveries:pendingDeliveries.count??0,
+    pendingDeliveries:Number(pendingDeliveries.data??0),
     pendingExceptionRequests:exceptions.count??0,
     commissionEstimate:eligible.reduce((a,x)=>a+Number(x.commission_amount??0),0),
     commissionReview:(commissions.data??[]).filter(x=>x.review_reason!==null).length,

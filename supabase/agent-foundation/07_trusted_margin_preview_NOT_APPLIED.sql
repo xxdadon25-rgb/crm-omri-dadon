@@ -158,12 +158,17 @@ begin
 
   if v_sales_agorot <= 0 then raise exception 'no_net_revenue'; end if;
   v_margin := (v_sales_agorot-v_cost_agorot)::numeric*100/v_sales_agorot;
+  -- THE VERDICT IS FOR THE AGENT; THE COST IS NOT.
+  -- net_cost is the purchase cost of the order, and margin_percent yields it
+  -- exactly once the revenue is known, so both are withheld unless the caller
+  -- is the manager. The agent still learns everything it needs to act on:
+  -- whether the order is allowed, whether it needs an exception, and why.
   return query select
     (v_sales_agorot-v_cost_agorot)*100 >= 40*v_sales_agorot,
     (v_sales_agorot-v_cost_agorot)*100 < 40*v_sales_agorot,
-    round(v_margin,6),
+    case when public.sales_agent_is_manager(v_owner) then round(v_margin,6) end,
     v_sales_agorot::numeric/100,
-    v_cost_agorot::numeric/100,
+    case when public.sales_agent_is_manager(v_owner) then v_cost_agorot::numeric/100 end,
     case when (v_sales_agorot-v_cost_agorot)*100 >= 40*v_sales_agorot
       then null::text else 'manager_exception_required'::text end;
 end;

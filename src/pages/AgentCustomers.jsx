@@ -22,18 +22,15 @@ async function listAssignedCustomers() {
 async function listVisibleOrderDates(){
   // Read all authorized pages; a capped latest-100 slice would create
   // false inactivity alerts for older customers.
-  const result=[];
-  const pageSize=400;
-  for(let page=0;page<75;page++){
-    const {data,error}=await supabase.from("orders")
-      .select("customer_id,date,created_date")
-      .order("id",{ascending:true})
-      .range(page*pageSize,(page+1)*pageSize-1);
-    if(error)throw error;
-    result.push(...(data??[]));
-    if(!data || data.length<pageSize)return result;
-  }
-  throw Error("incomplete_agent_order_history");
+  // Through the shielded reader. The agent's direct read of public.orders was
+  // removed because orders.items carries buy_price, and a JSON column cannot
+  // be masked by a policy. This returns the same assigned-customer rows with
+  // the line costs stripped, and it is not paged: the server already limits
+  // it to the customers assigned to this agent.
+  const {data,error}=await supabase.rpc("sales_agent_order_history",
+    {p_customer_id:null});
+  if(error)throw error;
+  return (data??[]).map(o=>({customer_id:o.customer_id,date:o.date,created_date:o.date}));
 }
 
 /**
