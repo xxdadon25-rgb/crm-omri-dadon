@@ -36,20 +36,13 @@ function showError(err) {
 }
 
 async function loadAgentProducts() {
-  // Never assume an unavailable blocklist means "no products blocked".
-  // Fail closed if the agent-only policy cannot be read.
-  const [products,blocks]=await Promise.all([
-    supabase.from("products")
-      .select("id,name,sku,unit,buy_price,sell_price,is_active,quantity")
-      .eq("is_active",true).order("name"),
-    supabase.from("sales_agent_product_blocks").select("product_id"),
-  ]);
-  if(products.error)throw products.error;
-  if(blocks.error)throw blocks.error;
-  const blocked=new Set((blocks.data??[]).map(b=>b.product_id));
-  return (products.data??[]).filter(p=>
-    !blocked.has(p.id) && agentProductCanBeOrdered(p)
-  );
+  // THE CATALOGUE ARRIVES WITHOUT COSTS. sales_agent_catalog applies the
+  // blocklist and decides `orderable` server-side, so buy_price never reaches
+  // this session — a direct select of it was readable before, and hiding it
+  // here would have hidden nothing. Fail closed: no catalogue, no selection.
+  const { data, error }=await supabase.rpc("sales_agent_catalog");
+  if(error)throw error;
+  return (data??[]).filter(p=>agentProductCanBeOrdered(p));
 }
 async function loadAgentCustomers() {
   const { data, error }=await supabase.from("customers")
@@ -130,9 +123,11 @@ export default function AgentOrders() {
         toast.error("אין הרשאה להזמנה החוזרת של הלקוח.");
         return;
       }
-      const {data,error}=await supabase.from("orders")
-        .select("id,customer_id,items")
-        .eq("id",orderId).eq("customer_id",sourceCustomerId).maybeSingle();
+      // Through the shielded reader: the lines come back without their costs,
+      // which a repeat draft never needed.
+      const {data:rows,error}=await supabase.rpc("sales_agent_order_history",
+        {p_customer_id:sourceCustomerId});
+      const data=(rows??[]).find(o=>o.id===orderId) ?? null;
       if(cancelled)return;
       if(error || !data){
         toast.error("לא ניתן לקרוא את ההזמנה המקורית.");
