@@ -4,6 +4,9 @@
  * other file in the codebase needs to change its import or call site.
  */
 import { supabase } from './supabaseClient';
+import {
+  scopeUserId, mustUseReader, readViaReader, refuseAgentWrite,
+} from '@/lib/agentScope';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -28,9 +31,13 @@ function makeEntityMethods(tableName) {
      *   offset – for pagination
      */
     async list(sort, limit, offset) {
-      const { data: { user } } = await supabase.auth.getUser();
+      // AN AGENT READS THE OWNER'S ROWS, not its own — it owns none. What it
+      // may see of them is decided by the agent policies and by the shielded
+      // readers, never by this filter.
+      if (await mustUseReader(tableName)) return readViaReader(tableName);
+      const scopedTo = await scopeUserId();
       const { column, ascending } = parseSort(sort);
-      let q = supabase.from(tableName).select('*').eq('user_id', user?.id).order(column, { ascending });
+      let q = supabase.from(tableName).select('*').eq('user_id', scopedTo).order(column, { ascending });
       if (limit) q = q.limit(limit);
       if (offset != null && limit) q = q.range(offset, offset + limit - 1);
       const { data, error } = await q;
@@ -43,9 +50,17 @@ function makeEntityMethods(tableName) {
      *   conditions – { field: value, ... }  (null value uses IS NULL)
      */
     async filter(conditions = {}, sort) {
-      const { data: { user } } = await supabase.auth.getUser();
+      if (await mustUseReader(tableName)) {
+        // The reader has no WHERE clause of its own, so the conditions are
+        // applied to what it returned. It already returns only the rows this
+        // agent is allowed.
+        const rows = await readViaReader(tableName);
+        return rows.filter((row) => Object.entries(conditions).every(
+          ([k, v]) => v === null ? row[k] == null : row[k] === v));
+      }
+      const scopedTo = await scopeUserId();
       const { column, ascending } = parseSort(sort);
-      let q = supabase.from(tableName).select('*').eq('user_id', user?.id).order(column, { ascending });
+      let q = supabase.from(tableName).select('*').eq('user_id', scopedTo).order(column, { ascending });
       for (const [key, value] of Object.entries(conditions)) {
         q = value === null ? q.is(key, null) : q.eq(key, value);
       }
@@ -56,6 +71,12 @@ function makeEntityMethods(tableName) {
 
     /** get(id) – single record by primary key */
     async get(id) {
+      if (await mustUseReader(tableName)) {
+        const rows = await readViaReader(tableName);
+        const found = rows.find((r) => r.id === id);
+        if (!found) throw Object.assign(new Error('not found'), { status: 'PGRST116' });
+        return found;
+      }
       const { data, error } = await supabase
         .from(tableName).select('*').eq('id', id).single();
       throwIfError(error);
@@ -64,6 +85,9 @@ function makeEntityMethods(tableName) {
 
     /** create(payload) – insert and return the new record */
     async create(payload) {
+      // The database refuses this already; this says so in words, where the
+      // CRM asked. Agent ORDERS go through sales_agent_create_order instead.
+      await refuseAgentWrite(tableName, 'יצירה');
       const { data: { user } } = await supabase.auth.getUser();
       const { data, error } = await supabase
         .from(tableName).insert({ ...payload, user_id: user?.id }).select().single();
@@ -73,6 +97,7 @@ function makeEntityMethods(tableName) {
 
     /** update(id, payload) – patch and return the updated record */
     async update(id, payload) {
+      await refuseAgentWrite(tableName, 'עדכון');
       const { data: { user } } = await supabase.auth.getUser();
       const { data, error } = await supabase
         .from(tableName).update({ ...payload, user_id: user?.id }).eq('id', id).select().single();
@@ -82,6 +107,7 @@ function makeEntityMethods(tableName) {
 
     /** delete(id) */
     async delete(id) {
+      await refuseAgentWrite(tableName, 'מחיקה');
       const { error } = await supabase.from(tableName).delete().eq('id', id).select();
       throwIfError(error);
     },
