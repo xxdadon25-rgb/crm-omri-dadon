@@ -45,6 +45,8 @@ import { getPaymentStatusColor } from "@/utils/statusColors";
 import { formatCurrency } from "@/utils/formatCurrency";
 import CreditNoteButton from "@/components/invoices/CreditNoteButton";
 import { supabase } from "@/api/supabaseClient";
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
 import ProfitabilityAccessDialog from "@/components/documents/ProfitabilityAccessDialog";
 import ProfitabilityModal from "@/components/documents/ProfitabilityModal";
 import { documentProfit } from "@/lib/documentProfit";
@@ -70,6 +72,13 @@ export default function Invoices() {
   const [profitabilityModalOpen, setProfitabilityModalOpen] = useState(false);
   const [enrichedItems, setEnrichedItems] = useState([]);
   const queryClient = useQueryClient();
+  // Invoices are READ-ONLY for an agent: no issuing, editing, deleting or
+  // crediting. The write controls are hidden rather than restructured, so the
+  // owner's screen is byte-for-byte the same, and the database refuses the
+  // operations in any case.
+  const { crmRole } = useAuth();
+  const caps = agentUiCaps(crmRole);
+  const hideFromAgent = (shown) => (caps.canWriteInvoices ? shown : "none");
 
   useEffect(() => {
     if (!viewInvoice?.id) { setEnrichedItems([]); return; }
@@ -383,7 +392,7 @@ export default function Invoices() {
       {selectedCount > 0 && (
         <div style={{ background: "rgba(245,136,94,0.07)", border: "1px solid rgba(245,136,94,0.2)", borderRadius: 14, padding: "10px 16px", marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <span style={{ fontSize: 13, fontWeight: 500, color: DARK, fontFamily: "'Heebo', sans-serif" }}>נבחרו {selectedCount} חשבוניות</span>
-          <button onClick={() => setBulkDeleteOpen(true)} style={{ background: "transparent", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 10, color: "#ef4444", fontSize: 12, fontWeight: 500, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontFamily: "'Heebo', sans-serif" }}>
+          <button onClick={() => setBulkDeleteOpen(true)} style={{ background: "transparent", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 10, color: "#ef4444", fontSize: 12, fontWeight: 500, padding: "6px 14px", cursor: "pointer", display: hideFromAgent("flex"), alignItems: "center", gap: 6, fontFamily: "'Heebo', sans-serif" }}>
             <Trash2 style={{ width: 14, height: 14 }} /> מחק נבחרים
           </button>
         </div>
@@ -463,7 +472,7 @@ export default function Invoices() {
                             /* Hidden once a credit DOCUMENT exists: deleting
                                the invoice removes its credit notes, and that
                                document is already reported. */
-                            <button title="מחיקה" className="heillo-icon-btn" style={{ color: "#ef4444" }} onClick={() => setDeleteId(inv.id)}
+                            <button title="מחיקה" className="heillo-icon-btn" style={{ color: "#ef4444", display: hideFromAgent("inline-flex") }} onClick={() => setDeleteId(inv.id)}
                               onMouseEnter={e => e.currentTarget.style.background = "rgba(239,68,68,0.08)"}
                               onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
                               <Trash2 size={17} strokeWidth={1.8} />
@@ -482,9 +491,9 @@ export default function Invoices() {
                               <FileText size={17} strokeWidth={1.8} />
                             </button>
                           )}
-                          {creditState(inv) !== CREDIT_STATE.FULL
+                          {caps.canIssueCredit && creditState(inv) !== CREDIT_STATE.FULL
                             && <CreditNoteButton invoice={inv} />}
-                          {creditState(inv) !== CREDIT_STATE.FULL && (inv.items || []).length > 0 && (
+                          {caps.canIssueCredit && creditState(inv) !== CREDIT_STATE.FULL && (inv.items || []).length > 0 && (
                             <button title="זיכוי חלקי — בחירת פריטים, כמויות או הפרש מחיר"
                               className="heillo-icon-btn" style={{ color: "#b45309", fontSize: 11, width: "auto", padding: "0 6px" }}
                               onClick={() => setPartialCreditInvoice(inv)}>
@@ -516,7 +525,7 @@ export default function Invoices() {
       {selectedCount > 0 && (
         <div style={{ background: "rgba(245,136,94,0.07)", border: "1px solid rgba(245,136,94,0.2)", borderRadius: 14, padding: "10px 16px", marginTop: 12, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <span style={{ fontSize: 13, fontWeight: 500, color: DARK, fontFamily: "'Heebo', sans-serif" }}>נבחרו {selectedCount} חשבוניות</span>
-          <button onClick={() => setBulkDeleteOpen(true)} style={{ background: "transparent", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 10, color: "#ef4444", fontSize: 12, fontWeight: 500, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontFamily: "'Heebo', sans-serif" }}>
+          <button onClick={() => setBulkDeleteOpen(true)} style={{ background: "transparent", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 10, color: "#ef4444", fontSize: 12, fontWeight: 500, padding: "6px 14px", cursor: "pointer", display: hideFromAgent("flex"), alignItems: "center", gap: 6, fontFamily: "'Heebo', sans-serif" }}>
             <Trash2 style={{ width: 14, height: 14 }} /> מחק נבחרים
           </button>
         </div>

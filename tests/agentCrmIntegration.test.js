@@ -38,11 +38,23 @@ test("cost-bearing tables are served only through the shielded readers", () => {
   assert.doesNotMatch(scope, /select\([^)]*buy_price/);
 });
 
-test("an agent's writes are refused in words, in every mutating method", () => {
+test("an agent's approved writes are routed, and the rest refused in words", () => {
   for (const op of ["create", "update", "delete"]) {
-    assert.match(entities, new RegExp(`async ${op}\\([^)]*\\) \\{[\\s\\S]{0,200}refuseAgentWrite`),
+    // The approved write is tried first, then the refusal.
+    assert.match(entities, new RegExp(`async ${op}\\([^)]*\\) \\{[\\s\\S]{0,420}agentWrite`),
+      `${op}() does not route an approved agent write`);
+    assert.match(entities, new RegExp(`async ${op}\\([^)]*\\) \\{[\\s\\S]{0,520}refuseAgentWrite`),
       `${op}() does not refuse an agent`);
   }
+  // Only customers (create/edit/delete) and quotes (save) are routed.
+  assert.match(scope, /sales_agent_create_customer/);
+  assert.match(scope, /sales_agent_update_customer/);
+  assert.match(scope, /sales_agent_delete_customer/);
+  assert.match(scope, /sales_agent_save_quote/);
+  // Products, orders, invoices and payments are not writable from the CRM.
+  assert.doesNotMatch(scope, /tableName === "products" \&\& \(operation/);
+  assert.doesNotMatch(scope, /tableName === "invoices"/);
+  assert.doesNotMatch(scope, /tableName === "payments"/);
   assert.match(scope, /AGENT_WRITE_FORBIDDEN/);
   // The refusal is a message, not the security boundary, and says so.
   assert.match(scope, /The database already refuses them/);
@@ -93,7 +105,8 @@ test("the sidebar is the owner's sidebar, with the agent's own group appended", 
 
 test("the agent gets the owner's CRM, minus the manager-only pages", () => {
   for (const p of ["/", "/orders", "/customers", "/invoices", "/inventory",
-                   "/reports", "/sales-catalog", "/quotes", "/debt-summary"]) {
+                   "/reports", "/sales-catalog", "/product-catalog", "/quotes",
+                   "/debt-summary", "/customer-ledger", "/documents"]) {
     assert.equal(canAccessCrmRoute("agent", p), true, p);
   }
   for (const p of AGENT_FORBIDDEN_ROUTE_PATHS) {
@@ -108,4 +121,98 @@ test("the agent gets the owner's CRM, minus the manager-only pages", () => {
   assert.deepEqual(
     permittedNavigationGroups(groups, "manager")[0].items.map((i) => i.path),
     ["/orders", "/inventory", "/settings"]);
+});
+
+test("the approved UI caps are applied where the CRM offers an action", () => {
+  const caps = read("src/lib/agentPermissions.js");
+  assert.match(caps, /export function agentUiCaps/);
+
+  // The margin surface: one modal, used by invoices, the quote editor, the
+  // order view and the ledger preview, so refusing it there covers all four.
+  const modal = read("src/components/documents/ProfitabilityModal.jsx");
+  assert.match(modal, /canSeeMargin\) return null/);
+
+  // Inventory is read-only, and its import/export and profit toggle are gone.
+  const inv = read("src/pages/Inventory.jsx");
+  for (const cap of ["canImportExport", "canWriteProducts", "canSeeMargin"]) {
+    assert.match(inv, new RegExp(`caps\\.${cap}`), `Inventory ignores ${cap}`);
+  }
+
+  // Invoices: no delete, no credit, no partial credit.
+  const invoices = read("src/pages/Invoices.jsx");
+  assert.match(invoices, /hideFromAgent/);
+  assert.match(invoices, /caps\.canIssueCredit && creditState/);
+
+  // Blocking a customer over a debt threshold stays the owner's decision.
+  assert.match(read("src/pages/DebtSummary.jsx"), /if \(!canBlock\) continue;/);
+
+  // The statement screen reads the owner's rows for an agent.
+  assert.match(read("src/pages/CustomerStatement.jsx"), /await scopeUserId\(\)/);
+});
+
+test("the approved deny list is exactly the one the owner gave", () => {
+  assert.deepEqual([...AGENT_FORBIDDEN_ROUTE_PATHS].sort(), [
+    "/agent-commission-admin", "/agent-exceptions", "/agent-management",
+    "/agent-product-access", "/alerts", "/api-settings", "/backup",
+    "/expenses", "/image-migration", "/import-products", "/invoice-logs",
+    "/portal-access", "/price-migration", "/quality-control", "/revach-admin",
+    "/settings", "/suppliers",
+  ]);
+});
+
+test("the quote screen identifies the agent and converts through its workflow", () => {
+  const qe = read("src/pages/QuoteEditor.jsx");
+  // 4. No manual agent selection for an agent; the name comes from the profile.
+  assert.match(qe, /from\("sales_agent_profiles"\)[\s\S]{0,120}display_name/);
+  assert.match(qe, /!isAgent && !form\.agent/);
+  assert.match(qe, /\{quoteId \|\| isAgent \? \(/);
+  // 5. Conversion uses the agent workflow, never Order.create or a counter bump.
+  assert.match(qe, /sales_agent_convert_quote_to_order/);
+  const agentBranch = qe.slice(qe.indexOf("if (isAgent) {"), qe.indexOf("// Save latest state first"));
+  assert.doesNotMatch(agentBranch, /entities\.Order\.create/);
+  assert.doesNotMatch(agentBranch, /BusinessSettings\.update/);
+  // The owner's path is untouched and still does both.
+  assert.match(qe, /entities\.Order\.create\(orderData\)/);
+  assert.match(qe, /BusinessSettings\.update\(businessSettings\.id, \{ order_counter/);
+  // Below 40% the agent is sent to the EXISTING exception request.
+  assert.match(qe, /margin_below_minimum_request_exception/);
+});
+
+test("the quote RPC guards guests, assignment and the order link", () => {
+  const sql = read("supabase/agent-foundation/30_agent_approved_permissions_NOT_APPLIED.sql");
+  // 1. guest quotes approved, and only refused when they name nobody
+  assert.match(sql, /A GUEST QUOTE IS APPROVED AND STAYS APPROVED/);
+  assert.match(sql, /guest_quote_needs_a_name/);
+  // 2. a registered customer must be assigned
+  assert.match(sql, /customer_not_assigned/);
+  // 3. the link is never taken from the request, in either branch
+  assert.match(sql, /order_link_not_settable_by_agent/);
+  assert.doesNotMatch(sql, /order_id\s*=\s*coalesce\(nullif\(p_quote->>'order_id'/);
+  // 5. conversion reuses the agent order RPC, and writes the link itself
+  assert.match(sql, /from public\.sales_agent_create_order\(\s*\n?\s*p_request_id, v_quote\.customer_id/);
+  assert.match(sql, /update public\.quotes set[\s\S]{0,160}order_number = v_order\.order_number/);
+  // The client strips them too, so a normal save after a conversion still works.
+  assert.match(read("src/lib/agentScope.js"), /order_id: _oid, order_number: _onum/);
+});
+
+test("a guest quote is editable only by the agent that raised it", () => {
+  const sql = read("supabase/agent-foundation/30_agent_approved_permissions_NOT_APPLIED.sql");
+  // quotes.agent is a display NAME, so an identity column carries the answer.
+  assert.match(sql, /add column if not exists agent_auth_id uuid references auth\.users\(id\)/);
+  assert.match(sql, /\(q\.customer_id is null and q\.agent_auth_id = v_caller\)/);
+  // Creation still stamps it, and still allows a new guest quote.
+  assert.match(sql, /A GUEST QUOTE IS APPROVED AND STAYS APPROVED/);
+  assert.match(sql, /-- And its identity, which is what the update branch checks\.\s*\n\s*v_caller/);
+  // The old, too-wide arm is gone.
+  assert.doesNotMatch(sql, /and \(q\.customer_id is null or exists \(/);
+});
+
+test("the conversion response is sanitized on both paths", () => {
+  const sql = read("supabase/agent-foundation/30_agent_approved_permissions_NOT_APPLIED.sql");
+  const convert = sql.slice(sql.indexOf("function public.sales_agent_convert_quote_to_order"));
+  // The replay reads the STORED row, which carries costs, so it strips too.
+  assert.match(convert, /NO COST LEAVES WITH THIS RESPONSE EITHER/);
+  const replay = convert.slice(convert.indexOf("Already converted"));
+  assert.match(replay.slice(0, replay.indexOf("return v_order;")),
+    /v_order\.items := coalesce\(\(/);
 });

@@ -10,6 +10,8 @@ import { TrendingUp } from "lucide-react";
  * invented. The popup then says so instead, and still shows what the document
  * sold, because revenue is never the uncertain part.
  */
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
 export default function ProfitabilityModal({
   open,
   onOpenChange,
@@ -23,6 +25,12 @@ export default function ProfitabilityModal({
   pendingMessage = null,
   pendingDetails = [],
 }) {
+  // NO MARGIN FOR AN AGENT. This modal is the one place the CRM shows a
+  // document's cost, profit and margin, and four screens use it — invoices,
+  // the quote editor, the order view and the ledger preview — so refusing it
+  // here covers all of them. The figures are the owner's profitability.
+  const { crmRole } = useAuth();
+  if (!agentUiCaps(crmRole).canSeeMargin) return null;
   const pending = profitMargin === null || profitMargin === undefined;
   const money = (v) => (v ?? 0).toLocaleString("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const getProfitColor = (margin) => {

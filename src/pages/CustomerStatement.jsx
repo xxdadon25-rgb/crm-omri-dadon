@@ -23,6 +23,7 @@ import { invoicePosition } from "@/lib/invoiceBalance";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "@/api/supabaseClient";
+import { scopeUserId } from "@/lib/agentScope";
 import { Button } from "@/components/ui/button";
 import { Printer, ArrowRight } from "lucide-react";
 import { buildStatement, toShekels, balanceSide, paymentLabel, receiptLabel, KIND, STATUS } from "@/lib/customerStatement";
@@ -64,7 +65,7 @@ async function fetchAllForCustomer(table, customerId, userId) {
       .from(table)
       .select("*")
       .eq("customer_id", customerId)
-      .eq("user_id", userId)
+      .eq("user_id", await scopeUserId())
       .order("id", { ascending: true })
       .range(from, from + FETCH_PAGE - 1);
 
@@ -123,7 +124,7 @@ export default function CustomerStatement() {
         // The customer gates everything: scoped by id AND owner.
         const { data: custRows, error: cErr } = await supabase
           .from("customers").select("*")
-          .eq("id", customerId).eq("user_id", user.id).limit(1);
+          .eq("id", customerId).eq("user_id", await scopeUserId()).limit(1);
         if (cErr) throw cErr;
         const cust = custRows?.[0];
         if (!cust) { setError("הלקוח לא נמצא"); return; }
@@ -136,7 +137,7 @@ export default function CustomerStatement() {
           fetchAllForCustomer("invoices", customerId, user.id),
           fetchAllForCustomer("payments", customerId, user.id),
           fetchAllForCustomer("credit_notes", customerId, user.id),
-          supabase.from("business_settings").select("*").eq("user_id", user.id).limit(1),
+          supabase.from("business_settings").select("*").eq("user_id", await scopeUserId()).limit(1),
         ]);
         // ALL THREE financial reads are fatal, credit notes included —
         // fetchAllForCustomer throws on any page, so a failure anywhere in the

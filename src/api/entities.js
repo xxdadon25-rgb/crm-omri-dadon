@@ -5,7 +5,7 @@
  */
 import { supabase } from './supabaseClient';
 import {
-  scopeUserId, mustUseReader, readViaReader, refuseAgentWrite,
+  scopeUserId, mustUseReader, readViaReader, refuseAgentWrite, agentWrite,
 } from '@/lib/agentScope';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -85,8 +85,11 @@ function makeEntityMethods(tableName) {
 
     /** create(payload) – insert and return the new record */
     async create(payload) {
-      // The database refuses this already; this says so in words, where the
-      // CRM asked. Agent ORDERS go through sales_agent_create_order instead.
+      // The writes the owner approved for an agent go through their RPCs, so
+      // the original screens keep working; everything else is refused in
+      // words, where the CRM asked. The database refuses it either way.
+      const handled = await agentWrite(tableName, 'create', null, payload);
+      if (handled) return handled.row;
       await refuseAgentWrite(tableName, 'יצירה');
       const { data: { user } } = await supabase.auth.getUser();
       const { data, error } = await supabase
@@ -97,6 +100,8 @@ function makeEntityMethods(tableName) {
 
     /** update(id, payload) – patch and return the updated record */
     async update(id, payload) {
+      const handled = await agentWrite(tableName, 'update', id, payload);
+      if (handled) return handled.row;
       await refuseAgentWrite(tableName, 'עדכון');
       const { data: { user } } = await supabase.auth.getUser();
       const { data, error } = await supabase
@@ -107,6 +112,8 @@ function makeEntityMethods(tableName) {
 
     /** delete(id) */
     async delete(id) {
+      const handled = await agentWrite(tableName, 'delete', id, null);
+      if (handled) return;
       await refuseAgentWrite(tableName, 'מחיקה');
       const { error } = await supabase.from(tableName).delete().eq('id', id).select();
       throwIfError(error);
