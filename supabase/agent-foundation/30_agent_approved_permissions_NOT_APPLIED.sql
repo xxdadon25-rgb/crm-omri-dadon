@@ -189,6 +189,29 @@ revoke all on function public.sales_agent_delete_customer(uuid) from public, ano
 grant execute on function public.sales_agent_delete_customer(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------
+-- 3b. WHO RAISED A QUOTE.
+--
+-- "A guest quote" has no customer, so there is no assignment to check — and
+-- the first version let an agent edit ANY guest quote of the business,
+-- including the owner's own and another agent's. quotes.agent holds a display
+-- NAME, which is a label: two profiles could carry the same one, and the
+-- owner's quotes carry a name from a hardcoded list. A label cannot decide
+-- who may edit a document.
+--
+-- So the identity is recorded: nullable, written only by the agent save path,
+-- and never by the owner's. Every existing row keeps NULL, which reads as
+-- "not raised by an agent" — the correct answer for all of them.
+-- ---------------------------------------------------------------------------
+alter table public.quotes
+  add column if not exists agent_auth_id uuid references auth.users(id) on delete set null;
+
+comment on column public.quotes.agent_auth_id is
+  'The sales agent that raised this quote, stamped by sales_agent_save_quote. NULL for every quote the owner raised. It is the only trustworthy answer to "may this agent edit this quote", because quotes.agent is a display name and not an identity.';
+
+create index if not exists quotes_agent_auth_idx
+  on public.quotes(agent_auth_id) where agent_auth_id is not null;
+
+-- ---------------------------------------------------------------------------
 -- 4. Quotes, through the original screen.
 --
 -- The quote body is taken as it is built today, with the owner stamped and the
@@ -247,7 +270,7 @@ begin
     insert into public.quotes (
       user_id, quote_number, customer_id, customer_name, customer_tax_id,
       date, valid_until, items, subtotal, discount_amount, vat_rate,
-      vat_amount, total, gross_total, notes, status, agent
+      vat_amount, total, gross_total, notes, status, agent, agent_auth_id
     ) values (
       v_owner,
       nullif(p_quote->>'quote_number','')::integer,
@@ -267,7 +290,9 @@ begin
       coalesce(nullif(p_quote->>'status',''), 'ממתין'),
       -- The agent's own display name; not taken from the request.
       (select display_name from public.sales_agent_profiles
-        where auth_user_id = v_caller)
+        where auth_user_id = v_caller),
+      -- And its identity, which is what the update branch checks.
+      v_caller
     ) returning * into v_row;
   else
     update public.quotes q set
@@ -289,10 +314,19 @@ begin
       -- refusal above. sales_agent_convert_quote_to_order writes them.
     where q.id = p_quote_id
       and q.user_id = v_owner
-      -- Only a quote of an assigned customer, or one this agent raised.
-      and (q.customer_id is null or exists (
-            select 1 from public.sales_agent_customer_assignments ca
-            where ca.customer_id = q.customer_id and ca.agent_auth_id = v_caller))
+      and (
+        -- A GUEST quote: editable only by the agent that raised it. The
+        -- owner's guest quotes and another agent's are not this agent's to
+        -- change, and without the stamp there is nothing to prove otherwise.
+        (q.customer_id is null and q.agent_auth_id = v_caller)
+        -- A REGISTERED customer's quote: the assignment decides, as before,
+        -- and the agent that raised it keeps access if the assignment moves.
+        or (q.customer_id is not null and (
+             q.agent_auth_id = v_caller
+             or exists (select 1 from public.sales_agent_customer_assignments ca
+                         where ca.customer_id = q.customer_id
+                           and ca.agent_auth_id = v_caller)))
+      )
     returning * into v_row;
     if not found then raise exception 'quote_not_found_or_not_assigned'; end if;
   end if;
@@ -356,6 +390,25 @@ begin
     -- Already converted: hand back the order it became, so a double click is
     -- harmless.
     select * into v_order from public.orders where id = v_quote.order_id;
+  -- NO COST LEAVES WITH THIS RESPONSE EITHER. The row is read straight from
+  -- public.orders here, so unlike the freshly created one it has NOT been
+  -- through the strip inside sales_agent_create_order. Same key list, top
+  -- level and inside packaging.
+  v_order.items := coalesce((
+    select pg_catalog.jsonb_agg(
+             case when jsonb_typeof(line -> 'packaging') = 'object'
+               then (line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                  'profit','margin','margin_pct','profit_pct',
+                                  'buy_price_level','base_cost']::text[])
+                    || pg_catalog.jsonb_build_object('packaging',
+                         (line -> 'packaging') - array['buy_price_level','buy_price','cost']::text[])
+               else line - array['buy_price','buy_level','cost','unit_cost','cost_price',
+                                 'profit','margin','margin_pct','profit_pct',
+                                 'buy_price_level','base_cost']::text[]
+             end order by ord)
+    from pg_catalog.jsonb_array_elements(coalesce(v_order.items,'[]'::jsonb))
+         with ordinality as t(line, ord)
+  ), '[]'::jsonb);
     return v_order;
   end if;
 

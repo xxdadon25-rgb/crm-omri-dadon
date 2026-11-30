@@ -194,3 +194,25 @@ test("the quote RPC guards guests, assignment and the order link", () => {
   // The client strips them too, so a normal save after a conversion still works.
   assert.match(read("src/lib/agentScope.js"), /order_id: _oid, order_number: _onum/);
 });
+
+test("a guest quote is editable only by the agent that raised it", () => {
+  const sql = read("supabase/agent-foundation/30_agent_approved_permissions_NOT_APPLIED.sql");
+  // quotes.agent is a display NAME, so an identity column carries the answer.
+  assert.match(sql, /add column if not exists agent_auth_id uuid references auth\.users\(id\)/);
+  assert.match(sql, /\(q\.customer_id is null and q\.agent_auth_id = v_caller\)/);
+  // Creation still stamps it, and still allows a new guest quote.
+  assert.match(sql, /A GUEST QUOTE IS APPROVED AND STAYS APPROVED/);
+  assert.match(sql, /-- And its identity, which is what the update branch checks\.\s*\n\s*v_caller/);
+  // The old, too-wide arm is gone.
+  assert.doesNotMatch(sql, /and \(q\.customer_id is null or exists \(/);
+});
+
+test("the conversion response is sanitized on both paths", () => {
+  const sql = read("supabase/agent-foundation/30_agent_approved_permissions_NOT_APPLIED.sql");
+  const convert = sql.slice(sql.indexOf("function public.sales_agent_convert_quote_to_order"));
+  // The replay reads the STORED row, which carries costs, so it strips too.
+  assert.match(convert, /NO COST LEAVES WITH THIS RESPONSE EITHER/);
+  const replay = convert.slice(convert.indexOf("Already converted"));
+  assert.match(replay.slice(0, replay.indexOf("return v_order;")),
+    /v_order\.items := coalesce\(\(/);
+});
