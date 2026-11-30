@@ -3,6 +3,7 @@ import { formatWhatsAppMessage } from "@/utils/formatWhatsAppMessage";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { useAuth } from "@/lib/AuthContext";
 import { useNavigate } from "react-router-dom";
 import CustomerSelector from "@/components/sales/CustomerSelector";
 import ProductGrid from "@/components/sales/ProductGrid";
@@ -35,6 +36,11 @@ function saveRecent(list) {
 export default function SalesCatalog() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { crmRole } = useAuth();
+  const isAgent = crmRole === "agent";
+  // One id per cart submission, kept across a failed network attempt so a
+  // retry is the same request to the server and cannot produce two orders.
+  const agentOrderRequestId = useRef(null);
 
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [step, setStep] = useState("customer");
@@ -307,6 +313,42 @@ export default function SalesCatalog() {
       const freshSettings = await base44.entities.BusinessSettings.list();
       const fresh = freshSettings[0] || businessSettings;
       const vat = fresh?.vat_rate || businessSettings?.vat_rate || 17;
+
+      // AN AGENT ORDERS THROUGH ITS OWN RPC, AND NO QUOTE IS RAISED FIRST.
+      // The old path created the quote, then Order.create — which an agent may
+      // not call at all, so the order failed and the quote stayed behind as an
+      // orphan marked "converted" to an order that never existed.
+      // sales_agent_create_order enforces the 40% rule, takes the order number
+      // from the same counter, records the attribution and leaves the order
+      // pending with no stock movement. Nothing is written here unless it
+      // succeeds.
+      if (isAgent) {
+        if (!agentOrderRequestId.current) agentOrderRequestId.current = crypto.randomUUID();
+        const { error } = await supabase.rpc("sales_agent_create_order", {
+          p_request_id: agentOrderRequestId.current,
+          p_customer_id: selectedCustomer.id,
+          p_items: cartItems,
+          p_document_discount_net: 0,
+          p_notes: cartData?.deliveryNotes || cartData?.notes || null,
+        });
+        if (error) {
+          if (/margin_below_minimum_request_exception/.test(error.message || "")) {
+            toast.error("ההזמנה מתחת ל־40% רווחיות. יש לבקש אישור מנהל במסך הזמנות הסוכן.");
+          } else if (/customer_not_assigned/.test(error.message || "")) {
+            toast.error("הלקוח אינו משויך אליך.");
+          } else {
+            toast.error("לא ניתן ליצור את ההזמנה.");
+          }
+          return;
+        }
+        // Only now is the request considered spent.
+        agentOrderRequestId.current = null;
+        queryClient.invalidateQueries({ queryKey: ["orders"] });
+        toast.success("ההזמנה נשמרה והועברה לטיפול המנהל.");
+        navigate("/orders");
+        return;
+      }
+
       const [{ data: quoteNum }, { data: orderNum }] = await Promise.all([
         supabase.rpc('get_next_quote_number'),
         supabase.rpc('get_next_order_number'),

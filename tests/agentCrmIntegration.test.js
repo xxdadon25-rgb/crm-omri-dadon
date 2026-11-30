@@ -216,3 +216,28 @@ test("the conversion response is sanitized on both paths", () => {
   assert.match(replay.slice(0, replay.indexOf("return v_order;")),
     /v_order\.items := coalesce\(\(/);
 });
+
+test("the sales catalogue orders through the agent RPC, and raises no quote first", () => {
+  const sc = read("src/pages/SalesCatalog.jsx");
+  const agentBranch = sc.slice(sc.indexOf("if (isAgent) {"),
+                               sc.indexOf("const [{ data: quoteNum }, { data: orderNum }]"));
+  // The agent path: the order RPC, and nothing written before it succeeds.
+  assert.match(agentBranch, /supabase\.rpc\("sales_agent_create_order"/);
+  assert.doesNotMatch(agentBranch, /Quote\.create/);
+  assert.doesNotMatch(agentBranch, /Order\.create/);
+  assert.doesNotMatch(agentBranch, /get_next_order_number/);
+  // 40% and the existing exception route.
+  assert.match(agentBranch, /margin_below_minimum_request_exception/);
+  // One request id per submission, cleared only on success, so a retry cannot
+  // produce two orders.
+  assert.match(sc, /agentOrderRequestId = useRef\(null\)/);
+  assert.match(agentBranch, /if \(!agentOrderRequestId\.current\) agentOrderRequestId\.current = crypto\.randomUUID\(\)/);
+  assert.match(agentBranch, /agentOrderRequestId\.current = null;[\s\S]{0,200}navigate\("\/orders"\)/);
+
+  // The owner's flow is still the quote-then-order pair, with both counters.
+  const ownerBranch = sc.slice(sc.indexOf("const [{ data: quoteNum }, { data: orderNum }]"));
+  assert.match(ownerBranch, /get_next_quote_number/);
+  assert.match(ownerBranch, /get_next_order_number/);
+  assert.match(ownerBranch, /entities\.Quote\.create\(quoteData\)/);
+  assert.match(ownerBranch, /entities\.Order\.create\(\{/);
+});
