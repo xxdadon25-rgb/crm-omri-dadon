@@ -28,7 +28,7 @@ test("the agent works inside the ORIGINAL CRM, not a separate workspace", () => 
   for (const path of [
     "/", "/orders", "/customers", "/customers/abc", "/invoices", "/quotes",
     "/inventory", "/sales-catalog", "/product-catalog", "/reports",
-    "/debt-summary", "/documents", "/alerts", "/suppliers", "/expenses",
+    "/debt-summary", "/documents", "/customer-ledger",
   ]) {
     assert.equal(canAccessCrmRoute("agent", path), true, path);
   }
@@ -40,11 +40,13 @@ test("the agent works inside the ORIGINAL CRM, not a separate workspace", () => 
 
 test("agent denied the manager-only pages and malformed URLs", () => {
   for (const path of [
-    // Pages whose whole purpose is a manager operation.
-    "/settings", "/api-settings", "/backup", "/price-migration",
-    "/image-migration", "/portal-access", "/revach-admin",
-    "/agent-management", "/agent-commission-admin", "/agent-product-access",
-    "/agent-exceptions",
+    // The approved deny list: buying, stock intake, configuration, other
+    // people's access, logs, and manager-side agent administration.
+    "/import-products", "/suppliers", "/expenses", "/quality-control",
+    "/alerts", "/invoice-logs", "/settings", "/api-settings", "/backup",
+    "/revach-admin", "/price-migration", "/image-migration", "/portal-access",
+    "/agent-exceptions", "/agent-management", "/agent-commission-admin",
+    "/agent-product-access",
     // Malformed or traversal-shaped paths match no route at all.
     "/customers/../settings", "//settings", "settings", "",
   ]) {
@@ -62,8 +64,10 @@ test("navigation filtering leaves manager intact without mutating source", () =>
   // minus the entries whose page is a manager operation. Categories are not
   // hidden until the owner has reviewed them.
   const agent = permittedNavigationGroups(groups,"agent");
+  // "/suppliers" is on the approved deny list now, so the sales group keeps
+  // only the order entry.
   assert.deepEqual(agent.map(g=>[g.label,g.items.map(i=>i.path)]),
-    [["main",["/"]],["sales",["/orders","/suppliers"]]]);
+    [["main",["/"]],["sales",["/orders"]]]);
   // "/settings" and "/backup" are dropped, and the source is untouched.
   assert.equal(groups[0].items.length,2);
   assert.equal(groups[2].items.length,1);

@@ -86,9 +86,12 @@ export async function readViaReader(tableName) {
   if (tableName === "products") {
     const { data, error } = await supabase.rpc("sales_agent_catalog");
     if (error) throw error;
-    // `orderable` is the server's verdict on a line the agent may price; the
-    // catalogue pages read `is_active`, so both are present and no cost is.
-    return (data ?? []).map((p) => ({ ...p, buy_price: null }));
+    // The reader returns exactly the approved fields: quantities, the real
+    // buy and sell prices, the image and the category. `orderable` is the
+    // server's verdict on a line the agent may price. buy_price is no longer
+    // blanked here — the owner approved the agent seeing a PRODUCT's cost;
+    // what stays hidden is a document's margin and an order line's cost.
+    return data ?? [];
   }
   if (tableName === "orders") {
     const { data, error } = await supabase.rpc("sales_agent_order_history",
@@ -130,6 +133,72 @@ export async function scopedProducts() {
   const s = await getAgentScope();
   if (!s.isAgent) return { isAgent: false, rows: null };
   return { isAgent: true, rows: await readViaReader("products") };
+}
+
+/**
+ * The writes the owner approved for an agent, routed to the RPC that enforces
+ * them. Returns null when this caller/table/operation is not one of them, so
+ * the entity layer falls through to its refusal.
+ *
+ * Each RPC re-checks everything: the active profile, the customer assignment,
+ * who created the customer, and whether it carries financial history. Nothing
+ * here is a permission; it is a route to the place that decides.
+ */
+// A function returning a composite row hands back one object through
+// PostgREST and a one-row array through some clients; the entity layer's
+// callers expect the row.
+const oneRow = (data) => (Array.isArray(data) ? data[0] ?? null : data);
+
+export async function agentWrite(tableName, operation, id, payload) {
+  const s = await getAgentScope();
+  if (!s.isAgent) return null;
+
+  if (tableName === "customers") {
+    if (operation === "create") {
+      // p_request_id is the RPC's idempotency key, as on the order path.
+      const { data, error } = await supabase.rpc("sales_agent_create_customer",
+        { p_request_id: crypto.randomUUID(), p_customer: payload });
+      if (error) throw translate(error);
+      return { row: oneRow(data) };
+    }
+    if (operation === "update") {
+      const { data, error } = await supabase.rpc("sales_agent_update_customer",
+        { p_customer_id: id, p_patch: payload });
+      if (error) throw translate(error);
+      return { row: oneRow(data) };
+    }
+    if (operation === "delete") {
+      const { error } = await supabase.rpc("sales_agent_delete_customer",
+        { p_customer_id: id });
+      if (error) throw translate(error);
+      return { row: null };
+    }
+  }
+
+  if (tableName === "quotes" && (operation === "create" || operation === "update")) {
+    const { data, error } = await supabase.rpc("sales_agent_save_quote",
+      { p_quote_id: operation === "update" ? id : null, p_quote: payload });
+    if (error) throw translate(error);
+    return { row: oneRow(data) };
+  }
+
+  return null;
+}
+
+// The server's reasons, in the words the screen should show.
+const REASONS = {
+  customer_not_created_by_agent: "ניתן לערוך או למחוק רק לקוחות שאתה יצרת.",
+  customer_has_financial_history: "ללקוח יש היסטוריה כספית ולכן אינו ניתן למחיקה.",
+  customer_not_assigned: "הלקוח אינו משויך אליך.",
+  field_not_editable_by_agent: "אחד השדות אינו ניתן לעריכה על ידי סוכן.",
+  agent_not_active: "חשבון הסוכן אינו פעיל.",
+  quote_not_found_or_not_assigned: "הצעת המחיר אינה של לקוח המשויך אליך.",
+};
+
+function translate(error) {
+  const key = Object.keys(REASONS).find((k) => (error?.message || "").includes(k));
+  return Object.assign(new Error(key ? REASONS[key] : (error?.message || "הפעולה נדחתה")),
+    { code: error?.code, serverReason: key ?? null });
 }
 
 export async function refuseAgentWrite(tableName, operation) {

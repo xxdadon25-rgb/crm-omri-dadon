@@ -19,6 +19,8 @@ const setPendingDeletedProductIds = (set) => {
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
 import { scopedProducts } from "@/lib/agentScope";
 import { Plus, Search, Trash2, Pencil, AlertTriangle, Download, Upload, BarChart3 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -32,6 +34,10 @@ import { formatCurrency } from "@/utils/formatCurrency";
 
 export default function Inventory() {
   const navigate = useNavigate();
+  // The approved agent scope: inventory is READ-ONLY, with the real product
+  // prices the owner approved. The database refuses the writes either way.
+  const { crmRole } = useAuth();
+  const caps = agentUiCaps(crmRole);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -432,29 +438,29 @@ export default function Inventory() {
             onMouseLeave={e => e.currentTarget.style.background = "#FFFFFF"}>
             <BarChart3 style={{ width: 15, height: 15 }} /> לוח בקרה
           </button>
-          <label style={{ ...outlineBtn, cursor: "pointer" }}
+          {caps.canImportExport && <label style={{ ...outlineBtn, cursor: "pointer" }}
             onMouseEnter={e => e.currentTarget.style.background = "#F8F8FA"}
             onMouseLeave={e => e.currentTarget.style.background = "#FFFFFF"}>
             <Upload style={{ width: 15, height: 15 }} /> ייבוא
             <input type="file" accept=".csv,.xlsx,.xls" style={{ display: "none" }} onChange={handleImport} />
-          </label>
-          <button style={outlineBtn} onClick={handleExport}
+          </label>}
+          {caps.canImportExport && <button style={outlineBtn} onClick={handleExport}
             onMouseEnter={e => e.currentTarget.style.background = "#F8F8FA"}
             onMouseLeave={e => e.currentTarget.style.background = "#FFFFFF"}>
             <Download style={{ width: 15, height: 15 }} /> ייצוא
-          </button>
-          <button style={outlineBtn} onClick={() => setShowProfit(v => !v)}
+          </button>}
+          {caps.canSeeMargin && <button style={outlineBtn} onClick={() => setShowProfit(v => !v)}
             onMouseEnter={e => e.currentTarget.style.background = "#F8F8FA"}
             onMouseLeave={e => e.currentTarget.style.background = "#FFFFFF"}>
             {showProfit ? "הסתר רווח" : "הצג רווח"}
-          </button>
-          <button
+          </button>}
+          {caps.canWriteProducts && <button
             onClick={() => { setEditProduct(null); setDialogOpen(true); }}
             style={{ background: ACCENT, color: "#FFFFFF", border: "none", borderRadius: 12, fontWeight: 600, padding: "8px 18px", fontSize: 13, fontFamily: "'Heebo', sans-serif", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap", transition: "opacity 0.2s ease" }}
             onMouseEnter={e => e.currentTarget.style.opacity = "0.88"}
             onMouseLeave={e => e.currentTarget.style.opacity = "1"}>
             <Plus style={{ width: 16, height: 16 }} /> מוצר חדש
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -567,10 +573,10 @@ export default function Inventory() {
                       {/* OLD: <TableCell><div ...><Button variant="ghost" ...><Pencil/></Button><Button variant="ghost" ...><Trash2/></Button></div></TableCell> */}
                       <td style={{ padding: "14px 20px" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                          {[
+                          {(caps.canWriteProducts ? [
                             { icon: Pencil, action: () => { setEditProduct(p); setDialogOpen(true); }, title: "עריכה" },
                             { icon: Trash2, action: () => setDeleteId(p.id), title: "מחיקה", danger: true },
-                          ].map(({ icon: Icon, action, title, danger }) => (
+                          ] : []).map(({ icon: Icon, action, title, danger }) => (
                             <button key={title} onClick={action} title={title}
                               style={{ background: "transparent", border: "none", borderRadius: 8, padding: 6, cursor: "pointer", color: danger ? "#ef4444" : MUTED, display: "flex", alignItems: "center", justifyContent: "center", transition: "all 0.2s ease" }}
                               onMouseEnter={e => { e.currentTarget.style.background = danger ? "rgba(239,68,68,0.08)" : "rgba(0,0,0,0.04)"; e.currentTarget.style.color = danger ? "#ef4444" : DARK; }}

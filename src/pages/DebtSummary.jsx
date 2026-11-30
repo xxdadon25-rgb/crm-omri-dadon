@@ -3,6 +3,8 @@ import { useMemo, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
 import { useNavigate } from "react-router-dom";
 import { Loader2, BookUser, Search, Users, ChevronRight, Trash2 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -19,6 +21,8 @@ export default function DebtSummary() {
   const queryClient = useQueryClient();
   const syncedRef = useRef(false);
 
+  const { crmRole } = useAuth();
+  const canBlock = agentUiCaps(crmRole).canBlockCustomers;
   const { data: customers = [], isLoading: loadingCustomers } = useQuery({
     queryKey: ["customers"],
     queryFn: () => base44.entities.Customer.list(),
@@ -91,6 +95,8 @@ export default function DebtSummary() {
 
     for (const c of customers) {
       const debt = debtMap.get(c.id) || 0;
+      // Blocking or releasing a customer is the owner's commercial decision.
+      if (!canBlock) continue;
       if (debt > DEBT_BLOCK_THRESHOLD && !c.is_blocked) {
         updates.push(base44.entities.Customer.update(c.id, { is_blocked: true }));
       } else if (debt <= DEBT_BLOCK_THRESHOLD && c.is_blocked) {
