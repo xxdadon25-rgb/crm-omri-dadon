@@ -113,6 +113,25 @@ export async function readViaReader(tableName) {
  * enforces the 40% rule and records the attribution. That path is in
  * OrderCreateModal, not here.
  */
+/**
+ * The product catalogue, for pages that query `products` directly instead of
+ * going through the entity layer — Dashboard, Inventory, Suppliers and
+ * QualityControl. They were the four pages still empty for an agent.
+ *
+ * The owner keeps the original query, with its server-side filters and
+ * paging. An agent gets the shielded catalogue, which is already limited to
+ * the owner's active, unblocked products and carries no cost, so filtering and
+ * paging it in the browser reveals nothing that was not already sent.
+ *
+ * @returns {Promise<{isAgent: boolean, rows: any[]|null}>} rows is null for the
+ *          owner, whose caller should run its own query unchanged.
+ */
+export async function scopedProducts() {
+  const s = await getAgentScope();
+  if (!s.isAgent) return { isAgent: false, rows: null };
+  return { isAgent: true, rows: await readViaReader("products") };
+}
+
 export async function refuseAgentWrite(tableName, operation) {
   const s = await getAgentScope();
   if (!s.isAgent) return;

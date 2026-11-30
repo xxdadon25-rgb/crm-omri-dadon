@@ -60,6 +60,25 @@ test("the agent order form saves through the agent RPC, not the owner's", () => 
   assert.match(modal, /!isAgent && form\.fulfilled === null/);
 });
 
+test("the four pages that query products directly go through scopedProducts", () => {
+  // They bypass the entity layer, so the adapter has to be asked by name.
+  for (const page of ["src/pages/Dashboard.jsx", "src/pages/Inventory.jsx",
+                      "src/pages/Suppliers.jsx", "src/pages/QualityControl.jsx"]) {
+    const src = read(page);
+    assert.match(src, /scopedProducts/, `${page} still reads products unscoped`);
+    assert.match(src, /from "@\/lib\/agentScope"/, page);
+  }
+  // Inventory must feed the screen's own pipeline, not return early from a
+  // function whose job is to set state.
+  const inv = read("src/pages/Inventory.jsx");
+  assert.match(inv, /agentMatchCount/);
+  assert.doesNotMatch(inv, /return matches\.slice/);
+  // QualityControl's order check uses the agent's own reader.
+  assert.match(read("src/pages/QualityControl.jsx"),
+    /sales_agent_order_history/);
+  assert.match(scope, /export async function scopedProducts/);
+});
+
 test("the sidebar is the owner's sidebar, with the agent's own group appended", () => {
   const sidebar = read("src/components/layout/Sidebar.jsx");
   // It used to be REPLACED by a five-item agent menu.
