@@ -3,6 +3,7 @@ import { formatWhatsAppMessage } from "@/utils/formatWhatsAppMessage";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { useAuth } from "@/lib/AuthContext";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +29,20 @@ export default function QuoteEditor() {
   const quoteId = urlParams.get("id");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  // AN AGENT IS NOT ASKED WHO IT IS. The owner picks from the hardcoded list;
+  // a signed-in agent is identified from its own profile, and the server
+  // stamps the name on the quote regardless of what the form sends.
+  const { crmRole, user } = useAuth();
+  const isAgent = crmRole === "agent";
+  const { data: agentProfile } = useQuery({
+    queryKey: ["agent-profile", user?.id],
+    enabled: isAgent && !!user?.id,
+    queryFn: async () => {
+      const { data } = await supabase.from("sales_agent_profiles")
+        .select("display_name").eq("auth_user_id", user.id).maybeSingle();
+      return data ?? null;
+    },
+  });
 
   const { data: products = [] } = useQuery({ queryKey: ["products"], queryFn: () => base44.entities.Product.list() });
   const { data: customers = [] } = useQuery({
@@ -158,9 +173,16 @@ export default function QuoteEditor() {
     setForm(prev => ({ ...prev, customer_id: id, customer_name: c?.name || "", customer_type: c?.customer_type || "פרטי" }));
   };
 
+  useEffect(() => {
+    if (!isAgent) return;
+    const name = agentProfile?.display_name;
+    if (name && form.agent !== name) setForm(prev => ({ ...prev, agent: name }));
+  }, [isAgent, agentProfile?.display_name]);
+
   const handleSave = async () => {
     if (!form.customer_name?.trim()) { toast.error(isGuestCustomer ? "יש להזין שם לקוח" : "יש לבחור לקוח"); return; }
-    if (!form.agent) { toast.error("יש לבחור סוכן"); return; }
+    // The agent is identified from the session, so there is nothing to pick.
+    if (!isAgent && !form.agent) { toast.error("יש לבחור סוכן"); return; }
     setSaving(true);
     try {
       const data = { ...form, customer_id: form.customer_id || null, subtotal, vat_amount: vatAmount, total, gross_total: grossTotal, discount_amount: discountTotal };
@@ -188,6 +210,53 @@ export default function QuoteEditor() {
   const handleConvertToOrder = async () => {
     if (!quoteId) return;
     setSaving(true);
+
+    // AN AGENT CONVERTS THROUGH ITS OWN WORKFLOW.
+    // The owner's path below creates the order directly and bumps the business
+    // order counter — an agent may do neither. sales_agent_convert_quote_to_order
+    // calls the same sales_agent_create_order the order screen uses, so the 40%
+    // rule, the attribution, the commission snapshot and the pending status all
+    // apply, and it writes the quote's order link itself. Below 40% it refuses
+    // with the same code, and the agent is sent to the existing exception
+    // request rather than a second approval route.
+    if (isAgent) {
+      try {
+        await base44.entities.Quote.update(quoteId, {
+          ...form, customer_id: form.customer_id || null, subtotal,
+          vat_amount: vatAmount, total, gross_total: grossTotal,
+          discount_amount: discountTotal,
+        });
+        const { data: order, error } = await supabase.rpc(
+          "sales_agent_convert_quote_to_order",
+          { p_quote_id: quoteId, p_request_id: crypto.randomUUID() });
+        if (error) {
+          if (/margin_below_minimum_request_exception/.test(error.message || "")) {
+            toast.error("ההזמנה מתחת ל־40% רווחיות. יש לבקש אישור מנהל במסך הזמנות הסוכן.");
+          } else if (/guest_quote_needs_owner_conversion/.test(error.message || "")) {
+            toast.error("הצעת מחיר ללקוח מזדמן מומרת להזמנה על ידי המנהל.");
+          } else if (/customer_not_assigned/.test(error.message || "")) {
+            toast.error("הלקוח אינו משויך אליך.");
+          } else {
+            toast.error("לא ניתן להמיר את ההצעה להזמנה.");
+          }
+          return;
+        }
+        const converted = Array.isArray(order) ? order[0] : order;
+        queryClient.setQueryData(["orders"], (old = []) =>
+          old.some(o => o.id === converted?.id) ? old : [converted, ...old]);
+        await queryClient.invalidateQueries({ queryKey: ["quotes"] });
+        setForm(prev => ({ ...prev, status: "הומרה להזמנה",
+          order_id: converted?.id, order_number: converted?.order_number }));
+        toast.success("ההזמנה נוצרה והועברה לטיפול המנהל.");
+        navigate("/orders");
+      } catch (err) {
+        toast.error("לא ניתן להמיר את ההצעה להזמנה.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     // Save latest state first
     await base44.entities.Quote.update(quoteId, { ...form, customer_id: form.customer_id || null, subtotal, vat_amount: vatAmount, total, gross_total: grossTotal, discount_amount: discountTotal });
     const customer = customers.find(c => c.id === form.customer_id);
@@ -302,10 +371,11 @@ export default function QuoteEditor() {
               </select>
             </div>
             <div className="space-y-1.5">
-              <Label>סוכן {!quoteId && <span className="text-destructive">*</span>}</Label>
-              {quoteId ? (
+              <Label>סוכן {!quoteId && !isAgent && <span className="text-destructive">*</span>}</Label>
+              {quoteId || isAgent ? (
                 <div className="h-9 flex items-center px-3 rounded-md border border-input bg-muted/30 text-sm">
-                  {form.agent || <span className="text-muted-foreground">—</span>}
+                  {form.agent || agentProfile?.display_name
+                    || <span className="text-muted-foreground">—</span>}
                 </div>
               ) : (
                 <Select value={form.agent} onValueChange={(val) => setForm({ ...form, agent: val })}>

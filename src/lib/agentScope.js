@@ -176,8 +176,12 @@ export async function agentWrite(tableName, operation, id, payload) {
   }
 
   if (tableName === "quotes" && (operation === "create" || operation === "update")) {
+    // The order link is written only by the conversion RPC. The quote screen
+    // keeps these fields in its form state, so they are dropped here rather
+    // than sent and refused — a save after a conversion must still work.
+    const { order_id: _oid, order_number: _onum, ...quote } = payload ?? {};
     const { data, error } = await supabase.rpc("sales_agent_save_quote",
-      { p_quote_id: operation === "update" ? id : null, p_quote: payload });
+      { p_quote_id: operation === "update" ? id : null, p_quote: quote });
     if (error) throw translate(error);
     return { row: oneRow(data) };
   }
@@ -193,6 +197,9 @@ const REASONS = {
   field_not_editable_by_agent: "אחד השדות אינו ניתן לעריכה על ידי סוכן.",
   agent_not_active: "חשבון הסוכן אינו פעיל.",
   quote_not_found_or_not_assigned: "הצעת המחיר אינה של לקוח המשויך אליך.",
+  guest_quote_needs_a_name: "יש להזין שם ללקוח מזדמן.",
+  order_link_not_settable_by_agent: "קישור ההזמנה נקבע רק בהמרה להזמנה.",
+  guest_quote_needs_owner_conversion: "הצעת מחיר ללקוח מזדמן מומרת להזמנה על ידי המנהל.",
 };
 
 function translate(error) {

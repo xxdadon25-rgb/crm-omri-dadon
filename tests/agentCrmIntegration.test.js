@@ -159,3 +159,38 @@ test("the approved deny list is exactly the one the owner gave", () => {
     "/settings", "/suppliers",
   ]);
 });
+
+test("the quote screen identifies the agent and converts through its workflow", () => {
+  const qe = read("src/pages/QuoteEditor.jsx");
+  // 4. No manual agent selection for an agent; the name comes from the profile.
+  assert.match(qe, /from\("sales_agent_profiles"\)[\s\S]{0,120}display_name/);
+  assert.match(qe, /!isAgent && !form\.agent/);
+  assert.match(qe, /\{quoteId \|\| isAgent \? \(/);
+  // 5. Conversion uses the agent workflow, never Order.create or a counter bump.
+  assert.match(qe, /sales_agent_convert_quote_to_order/);
+  const agentBranch = qe.slice(qe.indexOf("if (isAgent) {"), qe.indexOf("// Save latest state first"));
+  assert.doesNotMatch(agentBranch, /entities\.Order\.create/);
+  assert.doesNotMatch(agentBranch, /BusinessSettings\.update/);
+  // The owner's path is untouched and still does both.
+  assert.match(qe, /entities\.Order\.create\(orderData\)/);
+  assert.match(qe, /BusinessSettings\.update\(businessSettings\.id, \{ order_counter/);
+  // Below 40% the agent is sent to the EXISTING exception request.
+  assert.match(qe, /margin_below_minimum_request_exception/);
+});
+
+test("the quote RPC guards guests, assignment and the order link", () => {
+  const sql = read("supabase/agent-foundation/30_agent_approved_permissions_NOT_APPLIED.sql");
+  // 1. guest quotes approved, and only refused when they name nobody
+  assert.match(sql, /A GUEST QUOTE IS APPROVED AND STAYS APPROVED/);
+  assert.match(sql, /guest_quote_needs_a_name/);
+  // 2. a registered customer must be assigned
+  assert.match(sql, /customer_not_assigned/);
+  // 3. the link is never taken from the request, in either branch
+  assert.match(sql, /order_link_not_settable_by_agent/);
+  assert.doesNotMatch(sql, /order_id\s*=\s*coalesce\(nullif\(p_quote->>'order_id'/);
+  // 5. conversion reuses the agent order RPC, and writes the link itself
+  assert.match(sql, /from public\.sales_agent_create_order\(\s*\n?\s*p_request_id, v_quote\.customer_id/);
+  assert.match(sql, /update public\.quotes set[\s\S]{0,160}order_number = v_order\.order_number/);
+  // The client strips them too, so a normal save after a conversion still works.
+  assert.match(read("src/lib/agentScope.js"), /order_id: _oid, order_number: _onum/);
+});

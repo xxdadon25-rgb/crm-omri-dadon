@@ -217,12 +217,31 @@ begin
   then raise exception 'invalid_quote'; end if;
 
   v_customer := nullif(p_quote->>'customer_id','')::uuid;
-  -- A quote for a named customer must be for an assigned one. A walk-in quote
-  -- with no customer id stays allowed, as it is for the owner.
-  if v_customer is not null and not exists (
-       select 1 from public.sales_agent_customer_assignments ca
-       where ca.customer_id = v_customer and ca.agent_auth_id = v_caller)
-  then raise exception 'customer_not_assigned'; end if;
+
+  -- A GUEST QUOTE IS APPROVED AND STAYS APPROVED. A walk-in has no customer
+  -- record, so there is nothing to be assigned: customer_id is null and the
+  -- typed name carries the document, exactly as for the owner. It is refused
+  -- only if it names nobody at all.
+  if v_customer is null then
+    if nullif(btrim(coalesce(p_quote->>'customer_name','')),'') is null
+    then raise exception 'guest_quote_needs_a_name'; end if;
+  else
+    -- A REGISTERED customer must be one assigned to this active agent.
+    if not exists (
+         select 1 from public.sales_agent_customer_assignments ca
+         where ca.customer_id = v_customer and ca.agent_auth_id = v_caller)
+    then raise exception 'customer_not_assigned'; end if;
+  end if;
+
+  -- 3. THE ORDER LINK IS NOT THE CLIENT'S TO SET.
+  -- order_id and order_number say "this quote became that order". Accepting
+  -- them from the request would let an agent attach its quote to any order of
+  -- the business, including one it may not see, and read the link back. The
+  -- link is written only by the conversion path, which creates the order
+  -- itself through sales_agent_create_order.
+  if p_quote ? 'order_id' or p_quote ? 'order_number' then
+    raise exception 'order_link_not_settable_by_agent';
+  end if;
 
   if p_quote_id is null then
     insert into public.quotes (
@@ -265,9 +284,9 @@ begin
       total           = coalesce(nullif(p_quote->>'total','')::numeric, q.total),
       gross_total     = coalesce(nullif(p_quote->>'gross_total','')::numeric, q.gross_total),
       notes           = nullif(p_quote->>'notes',''),
-      status          = coalesce(nullif(p_quote->>'status',''), q.status),
-      order_id        = coalesce(nullif(p_quote->>'order_id','')::uuid, q.order_id),
-      order_number    = coalesce(nullif(p_quote->>'order_number','')::integer, q.order_number)
+      status          = coalesce(nullif(p_quote->>'status',''), q.status)
+      -- order_id and order_number are deliberately NOT patchable here; see the
+      -- refusal above. sales_agent_convert_quote_to_order writes them.
     where q.id = p_quote_id
       and q.user_id = v_owner
       -- Only a quote of an assigned customer, or one this agent raised.
@@ -285,10 +304,88 @@ $quote$;
 revoke all on function public.sales_agent_save_quote(uuid,jsonb) from public, anon, authenticated;
 grant execute on function public.sales_agent_save_quote(uuid,jsonb) to authenticated;
 
+-- ---------------------------------------------------------------------------
+-- 5. QUOTE -> ORDER, through the agent order workflow.
+--
+-- The owner's screen creates the order itself and bumps the settings counter.
+-- An agent may do neither: the order has to pass the 40% rule, carry the
+-- attribution and the commission rate, and leave the stock alone, which is
+-- exactly what sales_agent_create_order does. So the conversion calls it and
+-- then records the link — the only place order_id and order_number are
+-- written, and never from the request.
+--
+-- Below 40% this refuses with the same code the order path uses, so the
+-- screen can send the agent to the existing exception request instead of
+-- inventing a second approval route.
+-- ---------------------------------------------------------------------------
+create or replace function public.sales_agent_convert_quote_to_order(
+  p_quote_id uuid,
+  p_request_id uuid
+)
+returns public.orders
+language plpgsql security definer
+set search_path = ''
+as $convert$
+declare v_caller uuid := auth.uid();
+        v_owner uuid;
+        v_quote public.quotes;
+        v_order public.orders;
+begin
+  if v_caller is null then raise exception 'not_authenticated'; end if;
+  select ap.owner_auth_id into v_owner from public.sales_agent_profiles ap
+   where ap.auth_user_id = v_caller and ap.is_active = true;
+  if v_owner is null then raise exception 'agent_not_active'; end if;
+
+  select * into v_quote from public.quotes q
+   where q.id = p_quote_id and q.user_id = v_owner
+   for update;
+  if not found then raise exception 'quote_not_found'; end if;
+
+  -- The same rule as saving: a registered customer must be assigned. A guest
+  -- quote cannot become an agent order, because an agent order is attributed
+  -- to an assigned customer — the owner converts those.
+  if v_quote.customer_id is null then
+    raise exception 'guest_quote_needs_owner_conversion';
+  end if;
+  if not exists (select 1 from public.sales_agent_customer_assignments ca
+                  where ca.customer_id = v_quote.customer_id
+                    and ca.agent_auth_id = v_caller)
+  then raise exception 'customer_not_assigned'; end if;
+
+  if v_quote.order_id is not null then
+    -- Already converted: hand back the order it became, so a double click is
+    -- harmless.
+    select * into v_order from public.orders where id = v_quote.order_id;
+    return v_order;
+  end if;
+
+  -- The 40% rule, the attribution, the commission snapshot and the pending
+  -- status all come from here. It raises
+  -- margin_below_minimum_request_exception below the rule.
+  select * into v_order from public.sales_agent_create_order(
+    p_request_id, v_quote.customer_id, coalesce(v_quote.items,'[]'::jsonb), 0,
+    coalesce(v_quote.notes, ''));
+
+  update public.quotes set
+    status       = 'הומרה להזמנה',
+    order_id     = v_order.id,
+    order_number = v_order.order_number
+  where id = p_quote_id and user_id = v_owner;
+
+  return v_order;
+end
+$convert$;
+
+revoke all on function public.sales_agent_convert_quote_to_order(uuid,uuid)
+  from public, anon, authenticated;
+grant execute on function public.sales_agent_convert_quote_to_order(uuid,uuid)
+  to authenticated;
+
 commit;
 
 -- ROLLBACK
 --
+-- drop function if exists public.sales_agent_convert_quote_to_order(uuid,uuid);
 -- drop function if exists public.sales_agent_save_quote(uuid,jsonb);
 -- drop function if exists public.sales_agent_delete_customer(uuid);
 -- drop function if exists public.sales_agent_update_customer(uuid,jsonb);
