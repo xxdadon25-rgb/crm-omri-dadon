@@ -27,13 +27,42 @@ function normalizePath(pathname) {
  * This is NOT a credential validator and MUST NOT be used as an API guard.
  * @param {'manager'|'agent'|'customer'|null|undefined} role
  */
+// Routes an agent must never open, because the page's whole purpose is a
+// manager operation: other people's access, the owner's billing identity,
+// migrations, backups and the cross-business admin console. Everything else in
+// the CRM is reachable, and each page's own sensitive actions stay blocked by
+// the server and refused in words by the entity layer.
+//
+// This is navigation, not authorization. Nothing here is the reason an agent
+// cannot change a price or read a cost; the database is.
+export const AGENT_FORBIDDEN_ROUTE_PATHS = Object.freeze([
+  "/settings",
+  "/api-settings",
+  "/backup",
+  "/price-migration",
+  "/image-migration",
+  "/portal-access",
+  "/revach-admin",
+  "/agent-management",
+  "/agent-commission-admin",
+  "/agent-product-access",
+  "/agent-exceptions",
+]);
+
 export function canAccessCrmRoute(role, pathname) {
   const path = normalizePath(pathname);
   if (!path) return false;
+  // A traversal-shaped path matches no route and is refused for everyone
+  // except the manager, whose access this function does not restrict at all.
+  if (path.includes("..")) return role === "manager";
   if (role === "manager") return true;
   if (role === "agent_pending") return path === "/agent-setup";
   if (role !== "agent") return false;
-  return AGENT_ALLOWED_ROUTE_PATHS.includes(path);
+  if (AGENT_FORBIDDEN_ROUTE_PATHS.includes(path)) return false;
+  // The agent works in the ORIGINAL CRM: the same layout, the same pages and
+  // the same order form as the owner, reading the owner's data through the
+  // shielded readers. The dedicated agent screens remain available too.
+  return true;
 }
 
 /**

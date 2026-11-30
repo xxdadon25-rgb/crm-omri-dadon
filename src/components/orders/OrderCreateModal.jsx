@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { useAuth } from "@/lib/AuthContext";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,8 @@ import { toast } from "sonner";
 
 export default function OrderCreateModal({ open, onOpenChange, onCreated, getLastCustomerPrices, getSalePatterns }) {
   const queryClient = useQueryClient();
+  const { crmRole } = useAuth();
+  const isAgent = crmRole === "agent";
 
   const { data: customers = [] } = useQuery({
     queryKey: ["customers"],
@@ -148,9 +151,13 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
 
   const handleSave = async () => {
     if (!form.customer_id) { toast.error("יש לבחור לקוח"); return; }
-    if (!form.agent) { toast.error("יש לבחור סוכן"); return; }
+    // An agent does not pick who the order belongs to: the server stamps the
+    // attribution from the signed-in profile.
+    if (!isAgent && !form.agent) { toast.error("יש לבחור סוכן"); return; }
     if (form.items.length === 0) { toast.error("יש להוסיף לפחות פריט אחד"); return; }
-    if (form.fulfilled === null) { toast.error("יש לציין האם ההזמנה סופקה ללקוח"); return; }
+    // Fulfilment is the owner's call; an agent order is always created pending.
+    if (!isAgent && form.fulfilled === null) {
+      toast.error("יש לציין האם ההזמנה סופקה ללקוח"); return; }
 
     setSaving(true);
     try {
@@ -178,11 +185,39 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
       // One database transaction creates the order and moves stock.
       // Keep this ID across a failed network attempt so retry is idempotent.
       if (!createRequestId.current) createRequestId.current = crypto.randomUUID();
-      const { data: created, error } = await supabase.rpc("create_order_with_inventory", {
-        p_request_id: createRequestId.current,
-        p_order: orderData,
-      });
-      if (error) throw error;
+
+      // AN AGENT SAVES THROUGH ITS OWN RPC, in the same form.
+      // create_order_with_inventory is the owner's path: it writes the owner's
+      // rows and moves stock, which an agent may not do. sales_agent_create_order
+      // enforces the 40% rule on the server, records the attribution and the
+      // commission rate, and leaves the order pending with no stock movement
+      // for the owner to approve. Below 40% it refuses, and the agent asks for
+      // a manager exception instead — the same flow the agent screen uses.
+      let created;
+      if (isAgent) {
+        const { data, error } = await supabase.rpc("sales_agent_create_order", {
+          p_request_id: createRequestId.current,
+          p_customer_id: form.customer_id,
+          p_items: form.items,
+          p_document_discount_net: 0,
+          p_notes: form.notes || null,
+        });
+        if (error) {
+          if (/margin_below_minimum_request_exception/.test(error.message || "")) {
+            toast.error("ההזמנה מתחת ל־40% רווחיות. יש לבקש אישור מנהל במסך הזמנות הסוכן.");
+            return;
+          }
+          throw error;
+        }
+        created = data;
+      } else {
+        const { data, error } = await supabase.rpc("create_order_with_inventory", {
+          p_request_id: createRequestId.current,
+          p_order: orderData,
+        });
+        if (error) throw error;
+        created = data;
+      }
       if (!created) throw new Error("order_create_failed");
 
       createRequestId.current = null;

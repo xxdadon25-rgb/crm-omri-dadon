@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/api/supabaseClient";
+import { scopedProducts } from "@/lib/agentScope";
 import { formatCurrency } from "@/utils/formatCurrency";
 import { displayInvoiceNumber } from "@/utils/invoiceDisplay";
 import { RefreshCw, CheckCircle2, AlertTriangle, XCircle, Loader2 } from "lucide-react";
@@ -20,6 +21,9 @@ async function getUserId() {
 // ─── Check queries ───────────────────────────────────────────────────────────
 
 async function checkNegativeStock() {
+  // The agent reads the shielded catalogue; the owner's query is unchanged.
+  const scoped = await scopedProducts();
+  if (scoped.isAgent) return scoped.rows.filter((p) => Number(p.quantity) < 0);
   const uid = await getUserId();
   const { data, error } = await supabase
     .from("products")
@@ -143,12 +147,19 @@ async function checkConvertedQuotesWrongStatus() {
 
 async function checkOrderMissingProducts() {
   const uid = await getUserId();
+  const scoped = await scopedProducts();
   const [{ data: orders, error: oErr }, { data: products, error: pErr }] = await Promise.all([
-    supabase.from("orders")
-      .select("id,order_number,customer_name,items")
-      .eq("user_id", uid)
-      .not("status", "in", '("הושלם","בוטל")'),
-    supabase.from("products").select("id").eq("user_id", uid),
+    // Orders: the agent's own reader returns the assigned customers' orders
+    // with their line costs stripped, which is all this check reads.
+    scoped.isAgent
+      ? supabase.rpc("sales_agent_order_history", { p_customer_id: null })
+      : supabase.from("orders")
+          .select("id,order_number,customer_name,items")
+          .eq("user_id", uid)
+          .not("status", "in", '("הושלם","בוטל")'),
+    scoped.isAgent
+      ? Promise.resolve({ data: scoped.rows.map((p) => ({ id: p.id })), error: null })
+      : supabase.from("products").select("id").eq("user_id", uid),
   ]);
   if (oErr) throw oErr;
   if (pErr) throw pErr;

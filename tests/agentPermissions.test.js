@@ -19,28 +19,34 @@ test("manager retains all valid existing CRM pages", () => {
   }
 });
 
-test("agent receives only dedicated safe workspace routes", () => {
-  assert.deepEqual(AGENT_ALLOWED_ROUTE_PATHS, ["/agent-dashboard","/agent-orders","/agent-customers","/agent-collections","/agent-commissions"]);
-  assert.equal(canAccessCrmRoute("agent","/agent-dashboard"),true);
-  assert.equal(canAccessCrmRoute("agent","/agent-orders"),true);
-  assert.equal(canAccessCrmRoute("agent","/agent-customers"),true);
-  assert.equal(canAccessCrmRoute("agent","/agent-collections"),true);
-  assert.equal(canAccessCrmRoute("agent","/agent-commissions"),true);
-  for(const path of ["/","/orders","/quotes/new","/customers",
-    "/invoices","/debt-summary","/customer-ledger",
-    "/customers/01234567-89ab-4def-8123-456789abcdef"]) {
-    assert.equal(canAccessCrmRoute("agent",path),false,path);
+test("the agent works inside the ORIGINAL CRM, not a separate workspace", () => {
+  // The owner asked for the real interface: the same layout, sidebar and
+  // pages, reading the owner's data through the shielded readers. Categories
+  // are deliberately NOT hidden yet — each page's sensitive operations stay
+  // blocked by the database and refused in words by the entity layer, and the
+  // owner reviews the categories after the integration.
+  for (const path of [
+    "/", "/orders", "/customers", "/customers/abc", "/invoices", "/quotes",
+    "/inventory", "/sales-catalog", "/product-catalog", "/reports",
+    "/debt-summary", "/documents", "/alerts", "/suppliers", "/expenses",
+  ]) {
+    assert.equal(canAccessCrmRoute("agent", path), true, path);
+  }
+  // The dedicated agent screens remain reachable alongside them.
+  for (const path of AGENT_ALLOWED_ROUTE_PATHS) {
+    assert.equal(canAccessCrmRoute("agent", path), true, path);
   }
 });
 
-test("agent denied admin, financial mutations and bypass URLs", () => {
+test("agent denied the manager-only pages and malformed URLs", () => {
   for (const path of [
-    "/settings", "/inventory", "/suppliers", "/expenses", "/reports",
-    "/api-settings", "/backup", "/revach-admin", "/quality-control",
-    "/portal-access", "/documents", "/invoice-logs",
-    "/import-products", "/price-migration", "/image-migration",
-    "/customers/arbitrary", "/orders/someone-else", "/customers/../settings",
-    "//settings", "settings", "/customers/a/b", "/unknown-route",
+    // Pages whose whole purpose is a manager operation.
+    "/settings", "/api-settings", "/backup", "/price-migration",
+    "/image-migration", "/portal-access", "/revach-admin",
+    "/agent-management", "/agent-commission-admin", "/agent-product-access",
+    "/agent-exceptions",
+    // Malformed or traversal-shaped paths match no route at all.
+    "/customers/../settings", "//settings", "settings", "",
   ]) {
     assert.equal(canAccessCrmRoute("agent", path), false, path);
   }
@@ -52,9 +58,15 @@ test("navigation filtering leaves manager intact without mutating source", () =>
     { label: "sales", items: [{path:"/orders"},{path:"/suppliers"}] },
     { label: "hidden", items: [{path:"/backup"}] },
   ];
+  // The sidebar is now the owner's sidebar: the agent keeps every category,
+  // minus the entries whose page is a manager operation. Categories are not
+  // hidden until the owner has reviewed them.
   const agent = permittedNavigationGroups(groups,"agent");
-  assert.deepEqual(agent, []);
+  assert.deepEqual(agent.map(g=>[g.label,g.items.map(i=>i.path)]),
+    [["main",["/"]],["sales",["/orders","/suppliers"]]]);
+  // "/settings" and "/backup" are dropped, and the source is untouched.
   assert.equal(groups[0].items.length,2);
+  assert.equal(groups[2].items.length,1);
   const manager=permittedNavigationGroups(groups,"manager");
   assert.deepEqual(manager.map(g=>g.items.length),[2,2,1]);
 });

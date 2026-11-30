@@ -19,6 +19,7 @@ const setPendingDeletedProductIds = (set) => {
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { scopedProducts } from "@/lib/agentScope";
 import { Plus, Search, Trash2, Pencil, AlertTriangle, Download, Upload, BarChart3 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useNavigate } from "react-router-dom";
@@ -142,22 +143,43 @@ export default function Inventory() {
     const cat = categoryFilter;
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      // AN AGENT PAGES THE SHIELDED CATALOGUE IN THE BROWSER.
+      // Its source is sales_agent_catalog, which already returns only the
+      // owner's active, unblocked products and no cost at all, so applying the
+      // same search and category filter here reveals nothing extra. Everything
+      // after this — the pending-edit guards, the dedupe, the paging state — is
+      // the screen's own logic, shared by both roles. The owner's server-side
+      // query, filters and paging are untouched.
+      const scoped = await scopedProducts();
+      const { data: { user } } = scoped.isAgent
+        ? { data: { user: null } }
+        : await supabase.auth.getUser();
       const from = offsetRef.current;
 
-      // The secondary id key keeps the order stable, so two products sharing a
-      // created_date cannot swap between pages and appear twice or not at all.
-      let q = supabase.from("products").select("*").eq("user_id", user?.id);
-      q = applyFilters(q, term, cat)
-        .order("created_date", { ascending: false })
-        .order("id", { ascending: false })
-        .range(from, from + PAGE_SIZE - 1);
+      let batch;
+      let agentMatchCount = null;
+      if (scoped.isAgent) {
+        const t = (term || "").trim().toLowerCase();
+        const matches = scoped.rows.filter((p) =>
+          (cat === "all" || p.category === cat) &&
+          (!t || [p.name, p.sku].some((v) => String(v ?? "").toLowerCase().includes(t))));
+        if (requestIdRef.current !== runId) return;
+        agentMatchCount = matches.length;
+        batch = matches.slice(from, from + PAGE_SIZE);
+      } else {
+        // The secondary id key keeps the order stable, so two products sharing
+        // a created_date cannot swap between pages and appear twice or not at all.
+        let q = supabase.from("products").select("*").eq("user_id", user?.id);
+        q = applyFilters(q, term, cat)
+          .order("created_date", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, from + PAGE_SIZE - 1);
 
-      const { data, error } = await q;
-      if (error) throw error;
-      if (requestIdRef.current !== runId) return;
-
-      const batch = data || [];
+        const { data, error } = await q;
+        if (error) throw error;
+        if (requestIdRef.current !== runId) return;
+        batch = data || [];
+      }
       // Same session-storage guards the screen has always applied: locally
       // deleted rows stay hidden, locally saved edits win over a stale row, and
       // a just-created product is shown until the backend returns it.
@@ -185,9 +207,13 @@ export default function Inventory() {
       setProducts(prev => (reset ? fresh : [...prev, ...fresh]));
 
       if (reset) {
+        if (agentMatchCount !== null) {
+          if (requestIdRef.current === runId) setTotalCount(agentMatchCount);
+        } else {
         let cq = supabase.from("products").select("id", { count: "exact", head: true }).eq("user_id", user?.id);
         const { count } = await applyFilters(cq, term, cat);
         if (requestIdRef.current === runId) setTotalCount(count || 0);
+        }
       }
     } catch (error) {
       if (requestIdRef.current === runId) {

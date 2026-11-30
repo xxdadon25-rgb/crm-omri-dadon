@@ -3,6 +3,7 @@ import { formatCurrency } from "@/utils/formatCurrency";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { scopedProducts } from "@/lib/agentScope";
 import { fetchProductsWithPending } from "@/lib/pendingProducts";
 import { periodGrossProfit, monthKey } from "@/lib/periodProfit";
 import { isConfirmedCredit, invoicePosition } from "@/lib/invoiceBalance";
@@ -510,6 +511,10 @@ export default function Dashboard() {
   const { data: counterProducts = [] } = useQuery({
     queryKey: ["products", "counters"],
     queryFn: async () => {
+      // An agent owns no products: the shielded catalogue is its source, and
+      // it carries no cost. The owner's query is untouched.
+      const scoped = await scopedProducts();
+      if (scoped.isAgent) return applyPendingProductGuardsReadOnly(scoped.rows);
       const { data: { user } } = await supabase.auth.getUser();
       const { data, error } = await supabase
         .from("products")

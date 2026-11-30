@@ -14,6 +14,7 @@ import { base44 } from "@/api/base44Client";
 import { Plus, Search, Pencil, Trash2, Truck, PackagePlus, FolderOpen, ExternalLink, X, ShoppingCart, History } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { supabase } from "@/api/supabaseClient";
+import { scopedProducts } from "@/lib/agentScope";
 import DeliveryModal from "@/components/suppliers/DeliveryModal";
 import SupplierQuotesModal from "@/components/suppliers/quotes/SupplierQuotesModal";
 import ProductCatalogModal from "@/components/products/ProductCatalogModal";
@@ -188,6 +189,10 @@ export default function Suppliers() {
     setOrderItems([]);
     setOrderProductSearch("");
     setOrderFreeText({ name: "", sku: "", quantity: "" });
+    // The agent's catalogue comes shielded (no buy_price); the owner's query
+    // is unchanged.
+    const scoped = await scopedProducts();
+    if (scoped.isAgent) { setCatalogProducts(scoped.rows); return; }
     const { data } = await supabase.from("products").select("id,name,sku,buy_price,sell_price,quantity,category,is_active").eq("is_active", true).order("name");
     setCatalogProducts(data || []);
   };
