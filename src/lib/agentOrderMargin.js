@@ -157,3 +157,48 @@ export const MARGIN_UNKNOWN_REASONS = {
 
 export const marginUnknownText = (reason) =>
   MARGIN_UNKNOWN_REASONS[reason] || "ממתין להבהרה";
+
+/**
+ * THE LINE TOTAL, AS THE SERVER INSISTS IT BE.
+ *
+ * The items editor computes `total = qty * price * (1 - discount/100)` as a
+ * plain float, so 3 x ₪33.33 less 10% comes out as ₪89.991. The server refuses
+ * that line twice over: a stored total must have no third decimal, because it
+ * would reach the issued invoice as a different amount, and it must equal the
+ * quantity, price and discount rounded ITS way — the quoted price to agora
+ * first, then the discounted extended line once.
+ *
+ * So an agent's order with any discount on it was refused at save time with
+ * `inconsistent_line_total`.
+ *
+ * This rounds the total to exactly what the server computes, which is not a way
+ * around the validation — it is the validation's own arithmetic, applied before
+ * the payload is built rather than discovered after it is rejected. The server
+ * still recomputes and still refuses anything that does not match.
+ *
+ * The owner's path is untouched: the editor keeps its own figure, and this is
+ * applied only to what an agent previews and submits.
+ *
+ * @param {Array<object>} items
+ * @returns {Array<object>} the same lines, with agora-exact totals
+ */
+export function normalizeAgentLineTotals(items) {
+  if (!Array.isArray(items)) return items;
+  return items.map((item) => {
+    if (!item || typeof item !== "object") return item;
+    const quantity = Number(item.quantity);
+    const unitPrice = Number(item.unit_price);
+    const discount = Number(item.discount ?? 0);
+    // A row still being typed — no quantity yet, no price yet — is left alone
+    // rather than given a total of zero that looks like a real figure.
+    if (!Number.isFinite(quantity) || !Number.isFinite(unitPrice)
+        || !Number.isFinite(discount)
+        || quantity <= 0 || unitPrice <= 0) {
+      return item;
+    }
+    const agorot = Math.round(Math.round(unitPrice * 100) * quantity
+      * (1 - discount / 100));
+    const total = agorot / 100;
+    return total === item.total ? item : { ...item, total };
+  });
+}
