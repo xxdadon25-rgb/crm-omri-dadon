@@ -18,6 +18,11 @@
  * be an agent of a business the server disagrees about returns no rows.
  */
 import { supabase } from "@/api/supabaseClient";
+// The field lists the agent customer RPCs accept, and the projection onto
+// them. Kept in their own module so they can be tested against the
+// deployed function signatures without a Supabase client.
+import { CUSTOMER_CREATE_FIELDS, CUSTOMER_UPDATE_FIELDS, onlyCustomerFields }
+  from "@/lib/agentCustomerFields";
 
 // Tables whose rows carry a purchase cost. The agent reads them only through
 // the shielded readers; a direct select is refused by the policies anyway, and
@@ -157,13 +162,16 @@ export async function agentWrite(tableName, operation, id, payload) {
     if (operation === "create") {
       // p_request_id is the RPC's idempotency key, as on the order path.
       const { data, error } = await supabase.rpc("sales_agent_create_customer",
-        { p_request_id: crypto.randomUUID(), p_customer: payload });
+        { p_request_id: crypto.randomUUID(),
+          p_customer: onlyCustomerFields(payload, CUSTOMER_CREATE_FIELDS) });
       if (error) throw translate(error);
       return { row: oneRow(data) };
     }
     if (operation === "update") {
       const { data, error } = await supabase.rpc("sales_agent_update_customer",
-        { p_customer_id: id, p_patch: payload });
+        { p_customer_id: id,
+          p_patch: onlyCustomerFields(payload, CUSTOMER_UPDATE_FIELDS,
+            { dropEmpty: true }) });
       if (error) throw translate(error);
       return { row: oneRow(data) };
     }
@@ -195,6 +203,10 @@ const REASONS = {
   customer_has_financial_history: "ללקוח יש היסטוריה כספית ולכן אינו ניתן למחיקה.",
   customer_not_assigned: "הלקוח אינו משויך אליך.",
   field_not_editable_by_agent: "אחד השדות אינו ניתן לעריכה על ידי סוכן.",
+  unknown_customer_field: "אחד השדות אינו נתמך ביצירת לקוח על ידי סוכן.",
+  invalid_customer_name: "יש להזין שם לקוח.",
+  customer_request_id_in_use: "השמירה נכשלה, נסה שוב.",
+  customer_not_found: "הלקוח לא נמצא.",
   agent_not_active: "חשבון הסוכן אינו פעיל.",
   quote_not_found_or_not_assigned: "הצעת המחיר אינה של לקוח המשויך אליך.",
   guest_quote_needs_a_name: "יש להזין שם ללקוח מזדמן.",

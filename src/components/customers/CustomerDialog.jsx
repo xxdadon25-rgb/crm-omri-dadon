@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@/lib/AuthContext";
 import { agentUiCaps } from "@/lib/agentPermissions";
 import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { base44 } from "@/api/base44Client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -36,19 +37,35 @@ export default function CustomerDialog({ open, onOpenChange, customer, onSaved }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    // A REFUSED SAVE MUST GIVE THE BUTTON BACK. Without this, a rejected
+    // write — a field the server will not take, a customer that is not the
+    // agent's — left "שומר..." on screen for good, with nothing said and no
+    // way to try again. The real reason is shown, already in Hebrew where the
+    // server gave a known one.
     setSaving(true);
-    if (customer?.id) {
-      const updated = await base44.entities.Customer.update(customer.id, form);
-      queryClient.invalidateQueries({ queryKey: ["customers"] });
-      onSaved(updated);
-    } else {
-      const created = await base44.entities.Customer.create(form);
-      sessionStorage.setItem("pendingCustomer", JSON.stringify(created));
-      queryClient.invalidateQueries({ queryKey: ["customers"] });
-      onSaved(created);
+    try {
+      if (customer?.id) {
+        const updated = await base44.entities.Customer.update(customer.id, form);
+        queryClient.invalidateQueries({ queryKey: ["customers"] });
+        onSaved(updated);
+      } else {
+        const created = await base44.entities.Customer.create(form);
+        sessionStorage.setItem("pendingCustomer", JSON.stringify(created));
+        queryClient.invalidateQueries({ queryKey: ["customers"] });
+        // A customer an agent creates is assigned to that agent by the RPC, in
+        // the same transaction as the insert. The list of "mine" is what the
+        // edit and delete controls read, so it is re-asked for here —
+        // otherwise the agent's new customer looks like the owner's until the
+        // page is reloaded.
+        queryClient.invalidateQueries({ queryKey: ["agent-created-customers"] });
+        onSaved(created);
+      }
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(err?.message || "השמירה נכשלה");
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
-    onOpenChange(false);
   };
 
   const f = (field) => ({
