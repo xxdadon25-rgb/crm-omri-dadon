@@ -192,9 +192,13 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
 
           {/* Action Buttons */}
           <div className="flex flex-col gap-2 pt-4 border-t">
-            <Button variant="outline" size="sm" onClick={onEdit} className="w-full">
-              ✏️ עריכה
-            </Button>
+            {/* No onEdit means the caller may not edit this order (an agent
+                viewing the owner's history); don't offer the button at all. */}
+            {onEdit && (
+              <Button variant="outline" size="sm" onClick={onEdit} className="w-full">
+                ✏️ עריכה
+              </Button>
+            )}
 
             {/* PDF sharing — uses native share sheet on mobile */}
             <DocumentActions

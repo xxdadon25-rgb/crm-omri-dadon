@@ -1,4 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
+import { myCreatedCustomerIds } from "@/lib/agentScope";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
@@ -25,6 +28,18 @@ export default function Customers() {
   const [statusFilter, setStatusFilter] = useState("הכל");
   const [typeFilter, setTypeFilter] = useState("הכל");
   const [dialogOpen, setDialogOpen] = useState(false);
+  // An agent edits and deletes only the customers it created; the owner's are
+  // read-only to it. The server enforces both, and the RPC also refuses a
+  // delete when the customer carries financial history.
+  const { crmRole } = useAuth();
+  const caps = agentUiCaps(crmRole);
+  const { data: myCustomerIds } = useQuery({
+    queryKey: ["agent-created-customers", crmRole],
+    enabled: crmRole === "agent",
+    queryFn: myCreatedCustomerIds,
+  });
+  const mayEditCustomer = (c) =>
+    crmRole !== "agent" || !!myCustomerIds?.has(c?.id);
   const [editCustomer, setEditCustomer] = useState(null);
   const [deleteId, setDeleteId] = useState(null);
   const [selectedCustomers, setSelectedCustomers] = useState(new Set());
@@ -243,7 +258,7 @@ export default function Customers() {
         <>
           {/* Bulk selection bar */}
           {/* OLD: <div className="bg-primary/5 border border-primary/20 rounded-lg p-3 mb-4 ..."> */}
-          {selectedCustomers.size > 0 && (
+          {caps.canBlockCustomers && selectedCustomers.size > 0 && (
             <div style={{ background: "rgba(245,136,94,0.07)", border: "1px solid rgba(245,136,94,0.2)", borderRadius: 14, padding: "10px 16px", marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <span style={{ fontSize: 13, fontWeight: 500, color: DARK, fontFamily: "'Heebo', sans-serif" }}>נבחרו {selectedCustomers.size} לקוחות</span>
               <button onClick={() => setBulkDeleteOpen(true)} style={{ background: "transparent", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 10, color: "#ef4444", fontSize: 12, fontWeight: 500, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontFamily: "'Heebo', sans-serif" }}>
@@ -320,9 +335,9 @@ export default function Customers() {
                                 <button title="צפייה" className="heillo-icon-btn" onClick={() => navigate(`/customers/${c.id}`)}>
                                   <Eye size={18} strokeWidth={1.8} />
                                 </button>
-                                <button title="עריכה" className="heillo-icon-btn" onClick={() => { setEditCustomer(c); setDialogOpen(true); }}>
+                                {mayEditCustomer(c) && <button title="עריכה" className="heillo-icon-btn" onClick={() => { setEditCustomer(c); setDialogOpen(true); }}>
                                   <Pencil size={18} strokeWidth={1.8} />
-                                </button>
+                                </button>}
                                 {c.location_lat && c.location_lng ? (
                                   <>
                                   <a href={`https://waze.com/ul?ll=${c.location_lat},${c.location_lng}&navigate=yes`} target="_blank" rel="noopener noreferrer">
@@ -335,11 +350,11 @@ export default function Customers() {
                                     <MapPin size={18} strokeWidth={1.8} />
                                   </button>
                                 )}
-                                <button title="מחיקה" className="heillo-icon-btn" style={{ color: "#ef4444" }} onClick={() => setDeleteId(c.id)}
+                                {mayEditCustomer(c) && <button title="מחיקה" className="heillo-icon-btn" style={{ color: "#ef4444" }} onClick={() => setDeleteId(c.id)}
                                   onMouseEnter={e => { e.currentTarget.style.background = "rgba(239,68,68,0.08)"; e.currentTarget.style.color = "#ef4444"; }}
                                   onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "#ef4444"; }}>
                                   <Trash2 size={18} strokeWidth={1.8} />
-                                </button>
+                                </button>}
                               </div>
                             </td>
                           </tr>
@@ -383,7 +398,7 @@ export default function Customers() {
                         </div>
                         <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
                           <button title="צפייה" className="heillo-icon-btn" onClick={() => navigate(`/customers/${c.id}`)}><Eye size={18} strokeWidth={1.8} /></button>
-                          <button title="עריכה" className="heillo-icon-btn" onClick={() => { setEditCustomer(c); setDialogOpen(true); }}><Pencil size={18} strokeWidth={1.8} /></button>
+                          {mayEditCustomer(c) && <button title="עריכה" className="heillo-icon-btn" onClick={() => { setEditCustomer(c); setDialogOpen(true); }}><Pencil size={18} strokeWidth={1.8} /></button>}
                           {c.location_lat && c.location_lng ? (
                             <>
                             <a href={`https://waze.com/ul?ll=${c.location_lat},${c.location_lng}&navigate=yes`} target="_blank" rel="noopener noreferrer">
@@ -394,11 +409,11 @@ export default function Customers() {
                           ) : (
                             <button title="שמור מיקום" className="heillo-icon-btn" disabled={savingLocationId === c.id} onClick={() => handleSaveLocation(c)} style={{ color: "#2563eb" }} onMouseEnter={e => e.currentTarget.style.background = "rgba(37,99,235,0.08)"} onMouseLeave={e => e.currentTarget.style.background = "transparent"}><MapPin size={18} strokeWidth={1.8} /></button>
                           )}
-                          <button title="מחיקה" className="heillo-icon-btn" style={{ color: "#ef4444" }} onClick={() => setDeleteId(c.id)}
+                          {mayEditCustomer(c) && <button title="מחיקה" className="heillo-icon-btn" style={{ color: "#ef4444" }} onClick={() => setDeleteId(c.id)}
                             onMouseEnter={e => { e.currentTarget.style.background = "rgba(239,68,68,0.08)"; }}
                             onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}>
                             <Trash2 size={18} strokeWidth={1.8} />
-                          </button>
+                          </button>}
                         </div>
                       </div>
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginTop: 12, paddingTop: 12, borderTop: "1px solid rgba(0,0,0,0.05)", fontSize: 13 }}>
@@ -417,7 +432,7 @@ export default function Customers() {
           )}
 
           {/* Bottom bulk bar */}
-          {selectedCustomers.size > 0 && (
+          {caps.canBlockCustomers && selectedCustomers.size > 0 && (
             <div style={{ background: "rgba(245,136,94,0.07)", border: "1px solid rgba(245,136,94,0.2)", borderRadius: 14, padding: "10px 16px", marginTop: 12, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <span style={{ fontSize: 13, fontWeight: 500, color: DARK, fontFamily: "'Heebo', sans-serif" }}>נבחרו {selectedCustomers.size} לקוחות</span>
               <button onClick={() => setBulkDeleteOpen(true)} style={{ background: "transparent", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 10, color: "#ef4444", fontSize: 12, fontWeight: 500, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontFamily: "'Heebo', sans-serif" }}>

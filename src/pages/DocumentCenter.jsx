@@ -1,4 +1,6 @@
 import { useState, useMemo } from "react";
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
@@ -71,6 +73,10 @@ export default function DocumentCenter() {
 
   // ── Data queries ──────────────────────────────────────────────────────────
 
+  // Documents are viewable, searchable and downloadable for an agent;
+  // removing one from the list is the owner's.
+  const { crmRole } = useAuth();
+  const caps = agentUiCaps(crmRole);
   const { data: quotes = [],   isLoading: lq } = useQuery({ queryKey: ["quotes"],   queryFn: () => base44.entities.Quote.list("-created_date") });
   const { data: orders = [],   isLoading: lo } = useQuery({ queryKey: ["orders"],   queryFn: () => base44.entities.Order.list("-created_date") });
   const { data: invoices = [], isLoading: li } = useQuery({ queryKey: ["invoices"], queryFn: () => base44.entities.Invoice.list("-created_date") });
@@ -271,7 +277,7 @@ export default function DocumentCenter() {
           {/* OLD: <Input type="date" value={dateTo} onChange={...} placeholder="עד תאריך" className="flex-1" /> */}
           <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
             className="heillo-input" style={{ flex: 1, minWidth: 0 }} />
-          {selected.size > 0 && (
+          {caps.canWriteInvoices && selected.size > 0 && (
             /* OLD: <Button variant="outline" size="sm" className="shrink-0 border-amber-400 text-amber-700 hover:bg-amber-50" onClick={handleBulkHide} disabled={hiding}> */
             <button onClick={handleBulkHide} disabled={hiding}
               style={{ flexShrink: 0, background: "transparent", border: `1px solid ${ACCENT}`, borderRadius: 10, color: ACCENT, fontSize: 12, fontWeight: 500, padding: "6px 12px", cursor: "pointer", fontFamily: "'Heebo', sans-serif", whiteSpace: "nowrap" }}>
@@ -365,11 +371,11 @@ export default function DocumentCenter() {
                       </td>
                       <td style={{ padding: "14px 20px" }}>
                         {/* OLD: <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-red-500" onClick={() => setConfirmDoc(doc)} title="הסר מרשימה"> */}
-                        <button title="הסר מרשימה" className="heillo-icon-btn" onClick={() => setConfirmDoc(doc)}
+                        {caps.canWriteInvoices && <button title="הסר מרשימה" className="heillo-icon-btn" onClick={() => setConfirmDoc(doc)}
                           onMouseEnter={e => { e.currentTarget.style.color = "#ef4444"; e.currentTarget.style.background = "rgba(239,68,68,0.08)"; }}
                           onMouseLeave={e => { e.currentTarget.style.color = ""; e.currentTarget.style.background = "transparent"; }}>
                           <X size={17} strokeWidth={1.8} />
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   );

@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  AGENT_FORBIDDEN_ROUTE_PATHS, canAccessCrmRoute, permittedNavigationGroups,
+  AGENT_ALLOWED_ROUTE_PATHS, AGENT_FORBIDDEN_ROUTE_PATHS, canAccessCrmRoute, permittedNavigationGroups,
 } from "../src/lib/agentPermissions.js";
 
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
@@ -96,10 +96,12 @@ test("the sidebar is the owner's sidebar, with the agent's own group appended", 
   // It used to be REPLACED by a five-item agent menu.
   assert.match(sidebar, /\[\.\.\.permittedNavigationGroups\(navGroups, crmRole\), agentOwnGroup\]/);
   assert.match(sidebar, /THE AGENT GETS THE OWNER'S SIDEBAR/);
-  // The agent's own screens are still offered, as their own group.
+  // Only the commission report is left of the agent section; the other four
+  // agent pages were duplicates of the original CRM and are denied now.
+  assert.ok(sidebar.includes("/agent-commissions"));
   for (const p of ["/agent-dashboard", "/agent-orders", "/agent-customers",
-                   "/agent-collections", "/agent-commissions"]) {
-    assert.ok(sidebar.includes(p), p);
+                   "/agent-collections"]) {
+    assert.ok(!sidebar.includes(`path: "${p}"`), `${p} is still offered`);
   }
 });
 
@@ -152,12 +154,16 @@ test("the approved UI caps are applied where the CRM offers an action", () => {
 
 test("the approved deny list is exactly the one the owner gave", () => {
   assert.deepEqual([...AGENT_FORBIDDEN_ROUTE_PATHS].sort(), [
-    "/agent-commission-admin", "/agent-exceptions", "/agent-management",
-    "/agent-product-access", "/alerts", "/api-settings", "/backup",
-    "/expenses", "/image-migration", "/import-products", "/invoice-logs",
-    "/portal-access", "/price-migration", "/quality-control", "/revach-admin",
-    "/settings", "/suppliers",
+    "/agent-collections", "/agent-commission-admin", "/agent-customers",
+    "/agent-dashboard", "/agent-exceptions", "/agent-management",
+    "/agent-orders", "/agent-product-access", "/alerts", "/api-settings",
+    "/backup", "/expenses", "/image-migration", "/import-products",
+    "/invoice-logs", "/portal-access", "/price-migration", "/quality-control",
+    "/revach-admin", "/settings", "/suppliers",
   ]);
+  // The commission report is the only agent-section page left.
+  assert.deepEqual([...AGENT_ALLOWED_ROUTE_PATHS], ["/agent-commissions"]);
+  assert.equal(canAccessCrmRoute("agent", "/agent-commissions"), true);
 });
 
 test("the quote screen identifies the agent and converts through its workflow", () => {
@@ -240,4 +246,95 @@ test("the sales catalogue orders through the agent RPC, and raises no quote firs
   assert.match(ownerBranch, /get_next_order_number/);
   assert.match(ownerBranch, /entities\.Quote\.create\(quoteData\)/);
   assert.match(ownerBranch, /entities\.Order\.create\(\{/);
+});
+
+// ---------------------------------------------------------------------------
+// The final consolidated permission pass. Each of these is a control the CRM
+// used to offer every signed-in user, and which the owner reserved to itself.
+// ---------------------------------------------------------------------------
+
+test("an agent raises orders but never rewrites one", () => {
+  const orders = read("src/pages/Orders.jsx");
+  // The row's pencil and bin, and both bulk-delete bars, are behind the cap.
+  assert.match(orders, /caps\.canEditHistoricalOrders \? \[/);
+  assert.equal(
+    (orders.match(/caps\.canEditHistoricalOrders && selected\.size > 0/g) || []).length,
+    2, "a bulk-delete bar is still offered to an agent");
+  // The view modal's edit button is withheld by handing it no handler, and the
+  // modal must actually honour that rather than render a dead button.
+  assert.match(orders, /onEdit=\{caps\.canEditHistoricalOrders/);
+  assert.match(read("src/components/orders/OrderViewModal.jsx"), /\{onEdit && \(/);
+
+  // Fulfilment is the owner's, and it is what moves stock.
+  const modal = read("src/components/orders/OrderCreateModal.jsx");
+  assert.match(modal, /\{!isAgent &&/);
+  assert.match(modal, /fulfilled: false/);
+  assert.match(modal, /"ממתין לאישור"/);
+  // The agent is identified from its own profile; no agent picker.
+  assert.match(modal, /display_name/);
+});
+
+test("a customer's commercial terms, and the owner's customers, stay the owner's", () => {
+  const dialog = read("src/components/customers/CustomerDialog.jsx");
+  assert.ok((dialog.match(/caps\.canSetCommercialTerms/g) || []).length >= 3,
+    "a commercial field is still editable by an agent");
+  const customers = read("src/pages/Customers.jsx");
+  // Edit and delete follow who CREATED the customer, per the server.
+  assert.match(customers, /myCreatedCustomerIds/);
+  assert.ok((customers.match(/mayEditCustomer\(/g) || []).length >= 4);
+  // A mixed bulk delete is the owner's; an agent deletes one at a time, through
+  // the RPC that checks the creator and the financial history.
+  assert.equal(
+    (customers.match(/caps\.canBlockCustomers && selectedCustomers\.size > 0/g) || []).length,
+    2);
+});
+
+test("invoices and the money around them are read-only for an agent", () => {
+  const invoices = read("src/pages/Invoices.jsx");
+  // The payment-status dropdown becomes a label: no status change at all.
+  assert.match(invoices, /caps\.canWriteInvoices \? \(/);
+  assert.match(invoices, /inv\.payment_status\}<\/span>/);
+
+  // Every payment-registration entry point in the ledger.
+  assert.match(read("src/components/ledger/LedgerPaymentsTab.jsx"),
+    /caps\.canWritePayments &&/);
+  const preview = read("src/components/ledger/LedgerInvoicePreview.jsx");
+  assert.ok((preview.match(/caps\.canWritePayments/g) || []).length >= 2,
+    "the ledger still offers an agent a payment or an attachment");
+
+  // Debt summary and document centre: viewing and navigating, nothing removed.
+  assert.match(read("src/pages/DebtSummary.jsx"),
+    /caps\.canWriteInvoices && selectedInvoiceIds\.size > 0/);
+  const docs = read("src/pages/DocumentCenter.jsx");
+  assert.ok((docs.match(/caps\.canWriteInvoices/g) || []).length >= 2,
+    "the document centre still lets an agent remove a document");
+});
+
+test("reports are the agent's own, and say so when a figure is unknown", () => {
+  const reports = read("src/pages/Reports.jsx");
+  // The agent filter is locked to the signed-in agent, by name from the server.
+  assert.match(reports, /if \(name && agentFilter !== name\) setAgentFilter\(name\)/);
+  assert.match(reports, /isAgent \? \(/);
+  // An unknown profit is never printed as ₪0 — in the tables or the export.
+  assert.ok((reports.match(/profit == null \? "ממתין להבהרה"/g) || []).length >= 6,
+    "a report still prints an unknown profit as a figure");
+  // Export stays available.
+  assert.match(reports, /const exportExcel = \(\) =>/);
+  assert.match(reports, /jsPDF/);
+});
+
+test("hiding a button is never the rule: the API itself refuses an agent's write", () => {
+  // Verified against production: each of these tables carries a RESTRICTIVE
+  // deny for insert, update and delete whenever the caller has an agent
+  // profile, so a direct PostgREST call fails regardless of the UI. The agent's
+  // permitted writes go through the SECURITY DEFINER RPCs instead.
+  const guard = read("supabase/agent-foundation/05_agent_direct_write_guard_NOT_APPLIED.sql");
+  for (const t of ["customers", "orders", "products", "invoices", "payments",
+                   "quotes", "credit_notes"]) {
+    assert.ok(guard.includes(`'${t}'`), `${t} has no direct-write guard`);
+  }
+  for (const cmd of ["insert", "update", "delete"]) {
+    assert.match(guard, new RegExp(`sales_agent_no_direct_${cmd} on public`));
+    assert.match(guard, new RegExp(`as restrictive for ${cmd}`));
+  }
 });

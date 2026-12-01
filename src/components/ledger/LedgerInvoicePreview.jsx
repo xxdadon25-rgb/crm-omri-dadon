@@ -1,4 +1,6 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Download, MessageCircle, X, Wallet, Paperclip, Camera, ExternalLink, Loader2, Trash2, TrendingUp } from "lucide-react";
@@ -25,6 +27,10 @@ import { documentProfit } from "@/lib/documentProfit";
 const BUCKET = "payment-attachments";
 
 export default function LedgerInvoicePreview({ invoice, onClose, businessSettings, selectedCustomer, onRecordPayment }) {
+  // Viewing is kept in full — the invoice, its payments, its receipts and the
+  // PDF. Registering a payment and touching its attachments are the owner's.
+  const { crmRole } = useAuth();
+  const caps = agentUiCaps(crmRole);
   const [attachments, setAttachments] = useState([]);
   const [loadingAttachments, setLoadingAttachments] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -293,6 +299,7 @@ export default function LedgerInvoicePreview({ invoice, onClose, businessSetting
                 className="hidden"
                 onChange={handleFileChange}
               />
+              {caps.canWritePayments && (<>
               <Button
                 variant="outline"
                 size="sm"
@@ -313,6 +320,7 @@ export default function LedgerInvoicePreview({ invoice, onClose, businessSetting
                 <Camera className="w-3.5 h-3.5" />
                 צילום
               </Button>
+              </>)}
             </div>
           </div>
 
@@ -365,7 +373,7 @@ export default function LedgerInvoicePreview({ invoice, onClose, businessSetting
           <Button variant="outline" onClick={() => setAccessCodeOpen(true)} className="gap-2 border-green-200 text-green-700 hover:bg-green-50">
             <TrendingUp className="w-4 h-4" /> רווחיות
           </Button>
-          {invoice.payment_status !== "שולם" && onRecordPayment && (
+          {caps.canWritePayments && invoice.payment_status !== "שולם" && onRecordPayment && (
             <Button variant="default" className="gap-2 bg-green-600 hover:bg-green-700" onClick={() => { onClose(); onRecordPayment(invoice); }}>
               <Wallet className="w-4 h-4" />
               רישום תשלום

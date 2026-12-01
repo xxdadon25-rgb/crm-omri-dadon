@@ -208,6 +208,26 @@ function translate(error) {
     { code: error?.code, serverReason: key ?? null });
 }
 
+/**
+ * The customers THIS agent created, as the server records it: an assignment
+ * row whose assigned_by is the agent itself. The owner's customers come back
+ * assigned but not created, and are read-only.
+ *
+ * The screens use this to hide the edit and delete controls. The RPCs check
+ * the same thing again, so hiding is a courtesy, not the rule.
+ */
+export async function myCreatedCustomerIds() {
+  const s = await getAgentScope();
+  if (!s.isAgent) return null;          // the owner created all of them
+  const { data, error } = await supabase
+    .from("sales_agent_customer_assignments")
+    .select("customer_id, assigned_by, agent_auth_id");
+  if (error) return new Set();          // fail closed: nothing is editable
+  return new Set((data ?? [])
+    .filter((r) => r.agent_auth_id === s.userId && r.assigned_by === s.userId)
+    .map((r) => r.customer_id));
+}
+
 export async function refuseAgentWrite(tableName, operation) {
   const s = await getAgentScope();
   if (!s.isAgent) return;

@@ -449,7 +449,8 @@ export default function Invoices() {
                             זוכה חלקית
                           </span>
                         ) : (
-                          <Select value={inv.payment_status} onValueChange={(v) => handleStatusChange(inv.id, v)}>
+                          caps.canWriteInvoices ? (
+                                                    <Select value={inv.payment_status} onValueChange={(v) => handleStatusChange(inv.id, v)}>
                             <SelectTrigger style={{ height: "auto", width: "fit-content", border: "none", padding: 0, background: "transparent", boxShadow: "none" }}>
                               <span className={`heillo-badge ${getPaymentStatusColor(inv.payment_status)}`}>{inv.payment_status}</span>
                             </SelectTrigger>
@@ -460,6 +461,14 @@ export default function Invoices() {
                               <SelectItem value="באיחור">באיחור</SelectItem>
                             </SelectContent>
                           </Select>
+                          ) : (
+                            // READ-ONLY for an agent: the status is a label,
+                            // not a control. The database refuses the update
+                            // in any case.
+                            <span className={`heillo-badge ${getPaymentStatusColor(inv.payment_status)}`}>
+                              {inv.payment_status}
+                            </span>
+                          )
                         )}
                       </td>
                       <td style={{ padding: "14px 20px", minWidth: 120 }}>

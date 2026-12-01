@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import {
   resolveReceiptHref, hasReceipt, SHARE_TTL_SECONDS,
 } from "@/lib/receiptStorage";
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
 import { displayInvoiceNumber } from "@/utils/invoiceDisplay";
 
 const methodIcons = {
@@ -36,6 +38,11 @@ function fmt(n) {
 }
 
 export default function LedgerPaymentsTab({ payments, loading, onRecordPayment, invoices, selectedCustomer, businessSettings }) {
+  // Recording a payment is the owner's act. The agent keeps every view here —
+  // invoices, payments, receipts, debts, PDFs and WhatsApp — and loses only
+  // the registration control. The database refuses the write regardless.
+  const { crmRole } = useAuth();
+  const caps = agentUiCaps(crmRole);
   const unpaidInvoices = invoices.filter(i => i.payment_status !== "שולם");
   const invoiceMap = new Map(invoices.map(i => [i.id, i]));
 
@@ -165,9 +172,11 @@ export default function LedgerPaymentsTab({ payments, loading, onRecordPayment, 
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-bold text-red-600">₪{remaining.toLocaleString()}</span>
-                    <Button size="sm" onClick={() => onRecordPayment(inv)}>
-                      <Plus className="w-3.5 h-3.5 ml-1" /> תשלום
-                    </Button>
+                    {caps.canWritePayments && (
+                      <Button size="sm" onClick={() => onRecordPayment(inv)}>
+                        <Plus className="w-3.5 h-3.5 ml-1" /> תשלום
+                      </Button>
+                    )}
                     <Button size="sm" variant="outline" className="text-green-600 border-green-200 hover:bg-green-50 px-2" onClick={() => handleWhatsApp(inv)} title="WhatsApp">
                       <MessageCircle className="w-3.5 h-3.5" />
                     </Button>

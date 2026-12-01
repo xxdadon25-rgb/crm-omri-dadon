@@ -1,5 +1,7 @@
 // Reports page
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
+import { useAuth } from "@/lib/AuthContext";
+import { supabase } from "@/api/supabaseClient";
 import { formatCurrency } from "@/utils/formatCurrency";
 import { documentProfit } from "@/lib/documentProfit";
 import { periodGrossProfit, creditProfit, monthKey } from "@/lib/periodProfit";
@@ -31,6 +33,25 @@ export default function Reports() {
   const [customEnd, setCustomEnd] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [agentFilter, setAgentFilter] = useState("all");
+  // THE AGENT FILTER IS LOCKED FOR AN AGENT. It reports on its own work, so
+  // "all agents" and the other names are not offered, and a widened value is
+  // re-set from the profile rather than trusted.
+  const { crmRole, user } = useAuth();
+  const isAgent = crmRole === "agent";
+  const { data: agentProfile } = useQuery({
+    queryKey: ["agent-profile", user?.id],
+    enabled: isAgent && !!user?.id,
+    queryFn: async () => {
+      const { data } = await supabase.from("sales_agent_profiles")
+        .select("display_name").eq("auth_user_id", user.id).maybeSingle();
+      return data ?? null;
+    },
+  });
+  useEffect(() => {
+    if (!isAgent) return;
+    const name = agentProfile?.display_name;
+    if (name && agentFilter !== name) setAgentFilter(name);
+  }, [isAgent, agentProfile?.display_name, agentFilter]);
 
   const { data: orders = [] } = useQuery({ queryKey: ["orders"], queryFn: () => base44.entities.Order.list("-created_date") });
   const { data: products = [] } = useQuery({ queryKey: ["products"], queryFn: () => base44.entities.Product.list("-created_date") });
@@ -557,7 +578,7 @@ export default function Reports() {
                     <td style={{ padding: "12px 15px", textAlign: "right" }}>{p.name}</td>
                     <td style={{ padding: "12px 15px", textAlign: "right" }}>{p.quantity}</td>
                     <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#2196f3" }}>₪{p.sales.toLocaleString()}</td>
-                    <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#4caf50" }}>₪{p.profit.toLocaleString()}</td>
+                    <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#4caf50" }}>{p.profit == null ? "ממתין להבהרה" : `₪${p.profit.toLocaleString()}`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -586,7 +607,7 @@ export default function Reports() {
                     <td style={{ padding: "12px 15px", textAlign: "right" }}>{c.name}</td>
                     <td style={{ padding: "12px 15px", textAlign: "right" }}>{c.orders}</td>
                     <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#2196f3" }}>₪{c.total.toLocaleString()}</td>
-                    <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#4caf50" }}>₪{c.profit.toLocaleString()}</td>
+                    <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#4caf50" }}>{c.profit == null ? "ממתין להבהרה" : `₪${c.profit.toLocaleString()}`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -676,6 +697,11 @@ export default function Reports() {
             <div>
               {/* OLD: <label className="text-sm font-medium mb-2 block">סוכן</label> */}
               <label style={{ fontSize: 12, fontWeight: 500, color: "#120F1C", display: "block", marginBottom: 6, fontFamily: "'Heebo', sans-serif" }}>סוכן</label>
+              {isAgent ? (
+                <div style={{ background: "#FFFFFF", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 14, height: 40, display: "flex", alignItems: "center", padding: "0 12px", fontSize: 13, color: "#120F1C", fontFamily: "'Heebo', sans-serif" }}>
+                  {agentProfile?.display_name || "—"}
+                </div>
+              ) : (
               <Select value={agentFilter} onValueChange={setAgentFilter}>
                 {/* OLD: <SelectTrigger> */}
                 <SelectTrigger style={{ background: "#FFFFFF", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 14, height: 40, fontSize: 13, color: "#120F1C", fontFamily: "'Heebo', sans-serif" }}>
@@ -688,6 +714,7 @@ export default function Reports() {
                   ))}
                 </SelectContent>
               </Select>
+              )}
             </div>
 
             {dateRange === "custom" && (

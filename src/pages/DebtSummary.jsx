@@ -22,7 +22,8 @@ export default function DebtSummary() {
   const syncedRef = useRef(false);
 
   const { crmRole } = useAuth();
-  const canBlock = agentUiCaps(crmRole).canBlockCustomers;
+  const caps = agentUiCaps(crmRole);
+  const canBlock = caps.canBlockCustomers;
   const { data: customers = [], isLoading: loadingCustomers } = useQuery({
     queryKey: ["customers"],
     queryFn: () => base44.entities.Customer.list(),
@@ -403,7 +404,7 @@ export default function DebtSummary() {
                   <div style={{ padding: "14px 20px", borderBottom: "1px solid rgba(0,0,0,0.05)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                     <h3 style={{ fontSize: 13, fontWeight: 600, color: DARK, margin: 0, fontFamily: "'Heebo', sans-serif" }}>חשבוניות פתוחות ({selectedInvoices.length})</h3>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      {selectedInvoiceIds.size > 0 && (
+                      {caps.canWriteInvoices && selectedInvoiceIds.size > 0 && (
                         <button
                           onClick={() => setBulkDeleteOpen(true)}
                           disabled={deleting}

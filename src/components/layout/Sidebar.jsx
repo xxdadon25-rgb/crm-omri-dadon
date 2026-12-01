@@ -70,13 +70,12 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
   // the same rule the router uses — only the manager-only pages drop out, and
   // no category is hidden until the owner has reviewed them. The dedicated
   // agent screens are appended as their own group, so nothing is lost.
+  // Only the commission report is left of the agent section: the dashboard,
+  // the order screen, the customer list and the collection tracker all exist
+  // in the original CRM, and a second copy of each was a duplicate.
   const agentOwnGroup = {
     label: "אזור הסוכן",
     items: [
-      { path: "/agent-dashboard", label: "דשבורד סוכן", icon: LayoutDashboard },
-      { path: "/agent-orders", label: "הזמנות סוכן", icon: ShoppingCart },
-      { path: "/agent-customers", label: "הלקוחות שלי", icon: Users },
-      { path: "/agent-collections", label: "מעקב גבייה", icon: Wallet },
       { path: "/agent-commissions", label: "העמלות שלי", icon: Coins },
     ],
   };
