@@ -12,8 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import ItemsEditor from "@/components/documents/ItemsEditor";
 import DocumentTotals from "@/components/documents/DocumentTotals";
 import { toast } from "sonner";
-import { agentOrderMargin, marginUnknownText, AGENT_MIN_MARGIN_PERCENT }
-  from "@/lib/agentOrderMargin";
+import { agentOrderMargin, marginUnknownText, normalizeAgentLineTotals,
+  AGENT_MIN_MARGIN_PERCENT } from "@/lib/agentOrderMargin";
 
 export default function OrderCreateModal({ open, onOpenChange, onCreated, getLastCustomerPrices, getSalePatterns }) {
   const queryClient = useQueryClient();
@@ -38,6 +38,7 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
   // if the two ever disagree, the SERVER's refusal stands, and the request
   // panel must not vanish because the browser's figure looked fine.
   const [serverRefusedMargin, setServerRefusedMargin] = useState(false);
+  const [showMargin, setShowMargin] = useState(false);
   const exceptionRequestId = useRef(null);
 
   const { data: customers = [] } = useQuery({
@@ -186,7 +187,8 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
 
   const liveMargin = useMemo(
     () => (isAgent
-      ? agentOrderMargin(form.items, (id) => productById.get(id))
+      ? agentOrderMargin(normalizeAgentLineTotals(form.items),
+          (id) => productById.get(id))
       : null),
     [isAgent, form.items, productById],
   );
@@ -199,7 +201,11 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
     if (!isAgent) return;
     // The panel stays up when the NEW order is also below the minimum — with
     // an empty reason, because the old one was about different goods.
-    setNeedsException(liveMargin?.status === "below_minimum" || serverRefusedMargin);
+    const below = liveMargin?.status === "below_minimum" || serverRefusedMargin;
+    setNeedsException(below);
+    // The approval action lives inside the profitability block, so being
+    // below the minimum opens it rather than leaving the agent to look.
+    if (below) setShowMargin(true);
   }, [isAgent, serverRefusedMargin, orderShapeKey,
       liveMargin?.status, liveMargin?.netRevenue, liveMargin?.netCost]);
 
@@ -207,7 +213,11 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
   // figure that no longer exists, and silently keeping it would quietly change
   // the size of the adjustment. The user can type a new one straight away.
   const setItemsAndClearOverride = (items) => {
-    setForm(prev => ({ ...prev, items }));
+    // An agent's line totals are rounded the way the server requires, or the
+    // save is refused with inconsistent_line_total on any discounted line.
+    // The owner's lines are left exactly as the editor computed them.
+    setForm(prev => ({ ...prev,
+      items: isAgent ? normalizeAgentLineTotals(items) : items }));
     setTotalOverride(null);
     // The stale exception state is dropped by the orderShapeKey effect, which
     // also catches a change made anywhere else in the form.
@@ -238,6 +248,7 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
       setForm(prev => ({ ...prev, fulfilled: false, status: "ממתין לאישור" }));
       setNeedsException(false);
       setServerRefusedMargin(false);
+      setShowMargin(false);
       setExceptionReason("");
     }
   }, [open, isAgent]);
@@ -256,7 +267,7 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
       const { error } = await supabase.rpc("sales_agent_request_margin_exception", {
         p_request_id: exceptionRequestId.current,
         p_customer_id: form.customer_id,
-        p_items: form.items,
+        p_items: normalizeAgentLineTotals(form.items),
         p_reason: exceptionReason.trim(),
       });
       if (error) throw error;
@@ -321,7 +332,7 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
         const { data, error } = await supabase.rpc("sales_agent_create_order", {
           p_request_id: createRequestId.current,
           p_customer_id: form.customer_id,
-          p_items: form.items,
+          p_items: normalizeAgentLineTotals(form.items),
           p_document_discount_net: 0,
           p_notes: form.notes || null,
         });
@@ -514,75 +525,6 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
             )}
           </div>}
 
-          {/* LIVE PROFITABILITY. The server's figure, before the save. */}
-          {isAgent && liveMargin && liveMargin.status !== "empty" && (
-            <div className={`rounded-lg border-2 p-4 ${
-              liveMargin.status === "ok" ? "border-emerald-400 bg-emerald-50"
-                : liveMargin.status === "below_minimum" ? "border-orange-400 bg-orange-50"
-                : "border-border bg-muted/20"}`}>
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-sm font-semibold">רווחיות ההזמנה</p>
-                <span className={`text-xs font-semibold rounded-full px-3 py-1 ${
-                  liveMargin.status === "ok" ? "bg-emerald-100 text-emerald-800"
-                    : liveMargin.status === "below_minimum" ? "bg-orange-100 text-orange-800"
-                    : "bg-muted text-muted-foreground"}`}>
-                  {liveMargin.status === "ok"
-                    ? `מאושר — מעל ${AGENT_MIN_MARGIN_PERCENT}%`
-                    : liveMargin.status === "below_minimum"
-                      ? `מתחת למינימום ${AGENT_MIN_MARGIN_PERCENT}%`
-                      : marginUnknownText(liveMargin.reason)}
-                </span>
-              </div>
-              {/* A cost that is not known is never shown as a zero. */}
-              {liveMargin.status === "unknown" ? (
-                <p className="text-xs text-muted-foreground">
-                  לא ניתן לחשב רווחיות עבור ההזמנה הזו. ניתן להמשיך — השרת יבדוק
-                  את ההזמנה בשמירה.
-                </p>
-              ) : (
-                <div className="grid grid-cols-3 gap-3 text-sm">
-                  <div>
-                    <p className="text-xs text-muted-foreground">רווח גולמי</p>
-                    <p className="font-semibold">
-                      {liveMargin.profit.toLocaleString("he-IL",
-                        { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₪
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">שיעור רווחיות</p>
-                    <p className="font-semibold">{liveMargin.marginPercent.toFixed(1)}%</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">הכנסה נטו</p>
-                    <p className="font-semibold">
-                      {liveMargin.netRevenue.toLocaleString("he-IL",
-                        { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₪
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Under 40%: the approval request, in this form. The same RPC the
-              agent screen uses — not a second approval route. */}
-          {isAgent && needsException && (
-            <div className="rounded-lg border-2 border-orange-400 bg-orange-50 p-4">
-              <p className="text-sm font-semibold mb-2">
-                ההזמנה מתחת ל־40% רווחיות — בקשת אישור מנהל
-              </p>
-              <p className="text-xs text-muted-foreground mb-3">
-                לא תיווצר הזמנה ולא ישתנה המלאי עד לאישור המנהל.
-              </p>
-              <Input value={exceptionReason} className="mb-3"
-                onChange={(e) => setExceptionReason(e.target.value)}
-                placeholder="סיבת החריגה (חובה)" />
-              <Button type="button" onClick={requestMarginException} disabled={saving}>
-                שלח בקשת אישור
-              </Button>
-            </div>
-          )}
-
           {/* Notes */}
           <div className="space-y-1.5">
             <Label>הערות</Label>
@@ -593,6 +535,90 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
               placeholder="הערות על ההזמנה..."
             />
           </div>
+
+          {/* PROFITABILITY, ON REQUEST. A button rather than a panel that is
+              always on screen — and it opens by itself when the order is below
+              the minimum, because the approval request lives inside it. */}
+          {isAgent && (
+            <div className="space-y-2 pt-2 border-t">
+              <Button type="button" variant="outline" className="w-full"
+                onClick={() => setShowMargin((v) => !v)}
+                disabled={liveMargin?.status === "empty"}>
+                {showMargin ? "הסתר רווחיות" : "רווחיות"}
+              </Button>
+              {showMargin && (
+                <>
+              {liveMargin && liveMargin.status !== "empty" && (
+                <div className={`rounded-lg border-2 p-4 ${
+                  liveMargin.status === "ok" ? "border-emerald-400 bg-emerald-50"
+                    : liveMargin.status === "below_minimum" ? "border-orange-400 bg-orange-50"
+                    : "border-border bg-muted/20"}`}>
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-sm font-semibold">רווחיות ההזמנה</p>
+                    <span className={`text-xs font-semibold rounded-full px-3 py-1 ${
+                      liveMargin.status === "ok" ? "bg-emerald-100 text-emerald-800"
+                        : liveMargin.status === "below_minimum" ? "bg-orange-100 text-orange-800"
+                        : "bg-muted text-muted-foreground"}`}>
+                      {liveMargin.status === "ok"
+                        ? `מאושר — מעל ${AGENT_MIN_MARGIN_PERCENT}%`
+                        : liveMargin.status === "below_minimum"
+                          ? `מתחת למינימום ${AGENT_MIN_MARGIN_PERCENT}%`
+                          : marginUnknownText(liveMargin.reason)}
+                    </span>
+                  </div>
+                  {/* A cost that is not known is never shown as a zero. */}
+                  {liveMargin.status === "unknown" ? (
+                    <p className="text-xs text-muted-foreground">
+                      לא ניתן לחשב רווחיות עבור ההזמנה הזו. ניתן להמשיך — השרת יבדוק
+                      את ההזמנה בשמירה.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-3 text-sm">
+                      <div>
+                        <p className="text-xs text-muted-foreground">רווח גולמי</p>
+                        <p className="font-semibold">
+                          {liveMargin.profit.toLocaleString("he-IL",
+                            { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₪
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">שיעור רווחיות</p>
+                        <p className="font-semibold">{liveMargin.marginPercent.toFixed(1)}%</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">הכנסה נטו</p>
+                        <p className="font-semibold">
+                          {liveMargin.netRevenue.toLocaleString("he-IL",
+                            { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₪
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Under 40%: the approval request, in this form. The same RPC the
+                  agent screen uses — not a second approval route. */}
+              {needsException && (
+                <div className="rounded-lg border-2 border-orange-400 bg-orange-50 p-4">
+                  <p className="text-sm font-semibold mb-2">
+                    ההזמנה מתחת ל־40% רווחיות — בקשת אישור מנהל
+                  </p>
+                  <p className="text-xs text-muted-foreground mb-3">
+                    לא תיווצר הזמנה ולא ישתנה המלאי עד לאישור המנהל.
+                  </p>
+                  <Input value={exceptionReason} className="mb-3"
+                    onChange={(e) => setExceptionReason(e.target.value)}
+                    placeholder="סיבת החריגה (חובה)" />
+                  <Button type="button" onClick={requestMarginException} disabled={saving}>
+                    שלח בקשת אישור
+                  </Button>
+                </div>
+              )}
+                </>
+              )}
+            </div>
+          )}
 
           {/* Actions */}
           <div className="flex gap-2 pt-2 border-t">
