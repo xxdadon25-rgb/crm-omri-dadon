@@ -164,6 +164,9 @@ export default function DebtSummary() {
   };
 
   const deleteInvoiceWithPayments = async (id) => {
+    // The one place both the single and the bulk delete pass through. An agent
+    // never deletes an invoice; the invoices table also denies it directly.
+    if (!caps.canWriteInvoices) throw new Error("מחיקת חשבונית היא פעולה של המנהל.");
     // ========================================================================
     // AN INVOICE WITH A CONFIRMED CREDIT DOCUMENT IS NOT DELETABLE
     // ========================================================================
@@ -452,12 +455,17 @@ export default function DebtSummary() {
                                 <span className={`heillo-badge ${getPaymentStatusColor(inv.payment_status)}`}>{inv.payment_status}</span>
                               </td>
                               <td style={{ padding: "14px 20px" }}>
+                                {/* Deleting an invoice deletes its payments
+                                    and credit notes with it: the owner's act,
+                                    never an agent's. */}
+                                {caps.canWriteInvoices && (
                                 <button onClick={() => setDeleteInvoiceId(inv.id)}
                                   style={{ background: "none", border: "none", cursor: "pointer", color: MUTED, display: "flex", alignItems: "center", padding: 4, borderRadius: 6 }}
                                   onMouseEnter={e => e.currentTarget.style.color = "#ef4444"}
                                   onMouseLeave={e => e.currentTarget.style.color = MUTED}>
                                   <Trash2 style={{ width: 15, height: 15 }} />
                                 </button>
+                                )}
                               </td>
                             </tr>
                           );

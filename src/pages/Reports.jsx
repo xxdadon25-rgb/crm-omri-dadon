@@ -1,5 +1,5 @@
 // Reports page
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useState, useMemo, useRef } from "react";
 import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/api/supabaseClient";
 import { formatCurrency } from "@/utils/formatCurrency";
@@ -34,8 +34,8 @@ export default function Reports() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [agentFilter, setAgentFilter] = useState("all");
   // THE AGENT FILTER IS LOCKED FOR AN AGENT. It reports on its own work, so
-  // "all agents" and the other names are not offered, and a widened value is
-  // re-set from the profile rather than trusted.
+  // "all agents" and the other names are not offered — the picker is replaced
+  // by the agent's own name, read from the server.
   const { crmRole, user } = useAuth();
   const isAgent = crmRole === "agent";
   const { data: agentProfile } = useQuery({
@@ -47,11 +47,20 @@ export default function Reports() {
       return data ?? null;
     },
   });
-  useEffect(() => {
-    if (!isAgent) return;
-    const name = agentProfile?.display_name;
-    if (name && agentFilter !== name) setAgentFilter(name);
-  }, [isAgent, agentProfile?.display_name, agentFilter]);
+  // WHAT LIMITS AN AGENT'S REPORT IS THE SERVER, NOT THIS NAME.
+  //
+  // An agent's orders arrive through sales_agent_order_history, which returns
+  // only its assigned customers' orders; invoices, payments and customers are
+  // limited to the same customers by the agent read policies. Filtering those
+  // rows AGAIN by `order.agent === <the agent's name>` would quietly drop an
+  // assigned customer's older order — one raised before the agent existed, or
+  // entered with no agent name at all — and understate authorised sales on
+  // every figure on this page.
+  //
+  // So for an agent the name filter is not applied: the rows are already its
+  // own, and the label simply says whose report this is. For the owner nothing
+  // changes — "all agents" or a chosen name, exactly as before.
+  const effectiveAgentFilter = isAgent ? "all" : agentFilter;
 
   const { data: orders = [] } = useQuery({ queryKey: ["orders"], queryFn: () => base44.entities.Order.list("-created_date") });
   const { data: products = [] } = useQuery({ queryKey: ["products"], queryFn: () => base44.entities.Product.list("-created_date") });
@@ -112,7 +121,7 @@ export default function Reports() {
       const orderDate = new Date(order.date);
       const inDateRange = orderDate >= dateStart && orderDate <= dateEnd;
       const hasStatus = statusFilter === "all" || statusFilter === order.status;
-      const hasAgent = agentFilter === "all" || order.agent === agentFilter;
+      const hasAgent = effectiveAgentFilter === "all" || order.agent === effectiveAgentFilter;
       return inDateRange && hasStatus && hasAgent;
     });
   }, [orders, dateStart, dateEnd, statusFilter]);
@@ -189,10 +198,10 @@ export default function Reports() {
       .filter((o) => {
         if (!o.date) return false;
         const d = new Date(o.date);
-        return d >= today && d <= endOfDay(new Date()) && (statusFilter === "all" || statusFilter === o.status) && (agentFilter === "all" || o.agent === agentFilter);
+        return d >= today && d <= endOfDay(new Date()) && (statusFilter === "all" || statusFilter === o.status) && (effectiveAgentFilter === "all" || o.agent === effectiveAgentFilter);
       })
       .reduce((sum, o) => sum + (o.subtotal || o.total || 0), 0);
-  }, [orders, statusFilter, agentFilter]);
+  }, [orders, statusFilter, effectiveAgentFilter]);
 
   const salesMonth = useMemo(() => {
     const start = startOfMonth(new Date());
@@ -200,10 +209,10 @@ export default function Reports() {
       .filter((o) => {
         if (!o.date) return false;
         const d = new Date(o.date);
-        return d >= start && (statusFilter === "all" || statusFilter === o.status) && (agentFilter === "all" || o.agent === agentFilter);
+        return d >= start && (statusFilter === "all" || statusFilter === o.status) && (effectiveAgentFilter === "all" || o.agent === effectiveAgentFilter);
       })
       .reduce((sum, o) => sum + (o.subtotal || o.total || 0), 0);
-  }, [orders, statusFilter, agentFilter]);
+  }, [orders, statusFilter, effectiveAgentFilter]);
 
   const salesYear = useMemo(() => {
     const start = startOfYear(new Date());
@@ -211,10 +220,10 @@ export default function Reports() {
       .filter((o) => {
         if (!o.date) return false;
         const d = new Date(o.date);
-        return d >= start && (statusFilter === "all" || statusFilter === o.status) && (agentFilter === "all" || o.agent === agentFilter);
+        return d >= start && (statusFilter === "all" || statusFilter === o.status) && (effectiveAgentFilter === "all" || o.agent === effectiveAgentFilter);
       })
       .reduce((sum, o) => sum + (o.subtotal || o.total || 0), 0);
-  }, [orders, statusFilter, agentFilter]);
+  }, [orders, statusFilter, effectiveAgentFilter]);
 
   const totalOrders = filteredOrders.length;
   const avgPerOrder = totalOrders > 0 ? filteredOrders.reduce((sum, o) => sum + (o.subtotal || o.total || 0), 0) / totalOrders : 0;

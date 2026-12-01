@@ -438,6 +438,13 @@ export default function Orders() {
   });
 
   const handleCreateInvoice = async (order) => {
+    // Issuing a tax document is the owner's act. The UI withholds the button;
+    // this refuses the call, so a stale handler cannot issue one either. The
+    // invoices table also carries a RESTRICTIVE insert deny for agents.
+    if (!caps.canWriteInvoices) {
+      toast.error("הפקת חשבונית היא פעולה של המנהל.");
+      return;
+    }
     // Step 4: fast guard via invoiced_at flag on the order itself
     if (order.invoiced_at) {
       toast.error("כבר הופקה חשבונית עבור הזמנה זו");
@@ -821,7 +828,7 @@ export default function Orders() {
            : null}
          onDocument={() => handleGenerateDocument(viewOrder)}
          onBackToQuote={() => handleBackToQuote(viewOrder)}
-         onCreateInvoice={() => handleCreateInvoice(viewOrder)}
+         onCreateInvoice={caps.canWriteInvoices ? () => handleCreateInvoice(viewOrder) : null}
          creatingInvoice={creatingInvoice}
          customers={customers}
          quotes={quotes}

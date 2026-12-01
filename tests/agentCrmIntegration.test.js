@@ -312,9 +312,9 @@ test("invoices and the money around them are read-only for an agent", () => {
 
 test("reports are the agent's own, and say so when a figure is unknown", () => {
   const reports = read("src/pages/Reports.jsx");
-  // The agent filter is locked to the signed-in agent, by name from the server.
-  assert.match(reports, /if \(name && agentFilter !== name\) setAgentFilter\(name\)/);
+  // The agent filter is locked: the picker is replaced by the agent's own name.
   assert.match(reports, /isAgent \? \(/);
+  assert.match(reports, /agentProfile\?\.display_name \|\| "—"/);
   // An unknown profit is never printed as ₪0 — in the tables or the export.
   assert.ok((reports.match(/profit == null \? "ממתין להבהרה"/g) || []).length >= 6,
     "a report still prints an unknown profit as a figure");
@@ -337,4 +337,41 @@ test("hiding a button is never the rule: the API itself refuses an agent's write
     assert.match(guard, new RegExp(`sales_agent_no_direct_${cmd} on public`));
     assert.match(guard, new RegExp(`as restrictive for ${cmd}`));
   }
+});
+
+test("issuing an invoice from an order is the owner's act", () => {
+  const orders = read("src/pages/Orders.jsx");
+  // The button is withheld by handing the modal no handler...
+  assert.match(orders, /onCreateInvoice=\{caps\.canWriteInvoices \?/);
+  // ...and the handler itself refuses, so a stale closure cannot issue one.
+  assert.match(orders, /if \(!caps\.canWriteInvoices\) \{/);
+  // The modal honours a missing handler rather than rendering a dead button.
+  const modal = read("src/components/orders/OrderViewModal.jsx");
+  assert.match(modal, /\{onCreateInvoice && \(/);
+  // The owner's path is unchanged: same handler, same modal props.
+  assert.match(orders, /const handleCreateInvoice = async \(order\) => \{/);
+});
+
+test("no invoice deletion is reachable from the debt summary for an agent", () => {
+  const debt = read("src/pages/DebtSummary.jsx");
+  // Per-invoice bin, and the bulk bar, both behind the cap.
+  assert.match(debt, /caps\.canWriteInvoices && \(\n\s*<button onClick=\{\(\) => setDeleteInvoiceId/);
+  assert.match(debt, /caps\.canWriteInvoices && selectedInvoiceIds\.size > 0/);
+  // Single and bulk both pass through one function, and it refuses.
+  assert.match(debt,
+    /const deleteInvoiceWithPayments = async \(id\) => \{[\s\S]{0,400}?if \(!caps\.canWriteInvoices\) throw/);
+});
+
+test("an agent's report counts its assigned customers' whole history", () => {
+  const reports = read("src/pages/Reports.jsx");
+  // The name filter is NOT applied for an agent: the server already returned
+  // only its assigned customers' rows, and re-filtering by agent name would
+  // drop an older order that carries no name, or the owner's.
+  assert.match(reports, /const effectiveAgentFilter = isAgent \? "all" : agentFilter;/);
+  // Every order filter uses the effective value, none the raw one.
+  assert.equal((reports.match(/effectiveAgentFilter === "all"/g) || []).length, 4);
+  assert.ok(!/\bagentFilter === "all"/.test(reports),
+    "a report still filters an agent's rows by agent name");
+  // The owner keeps the picker and its value.
+  assert.match(reports, /<Select value=\{agentFilter\} onValueChange=\{setAgentFilter\}>/);
 });
