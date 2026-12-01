@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -17,6 +19,13 @@ const empty = {
 const CRM_STATUSES = ["ליד חדש", "בטיפול", "הצעת מחיר נשלחה", "ממתין לתשובה", "לקוח פעיל", "VIP", "לא פעיל", "לא רלוונטי"];
 
 export default function CustomerDialog({ open, onOpenChange, customer, onSaved }) {
+  // Commercial terms are the owner's policy, whoever created the customer:
+  // payment terms, the standing discount and the blocked flag are hidden from
+  // an agent, and the server refuses them even if a request carries them.
+  // Every ordinary contact and CRM field stays.
+  const { crmRole } = useAuth();
+  const caps = agentUiCaps(crmRole);
+
   const queryClient = useQueryClient();
   const [form, setForm] = useState(empty);
   const [saving, setSaving] = useState(false);
@@ -106,7 +115,7 @@ export default function CustomerDialog({ open, onOpenChange, customer, onSaved }
               <Label>עיר</Label>
               <Input {...f("city")} />
             </div>
-            <div className="space-y-1.5">
+            {caps.canSetCommercialTerms && <div className="space-y-1.5">
               <Label>תנאי תשלום</Label>
               <Select value={form.payment_terms || "שוטף+30"} onValueChange={v => setForm({ ...form, payment_terms: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
@@ -114,16 +123,16 @@ export default function CustomerDialog({ open, onOpenChange, customer, onSaved }
                   {["מזומן", "שוטף", "שוטף+30", "שוטף+60", "שוטף+90"].map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="space-y-1.5">
+            </div>}
+            {caps.canSetCommercialTerms && <div className="space-y-1.5">
               <Label>הנחה קבועה %</Label>
               <Input type="number" value={form.discount_percent ?? 0} onChange={e => setForm({ ...form, discount_percent: parseFloat(e.target.value) || 0 })} min="0" max="100" />
-            </div>
+            </div>}
             <div className="sm:col-span-2 space-y-1.5">
               <Label>הערות</Label>
               <Textarea {...f("notes")} rows={2} />
             </div>
-            <div className="sm:col-span-2 flex items-center gap-3 pt-1">
+            {caps.canSetCommercialTerms && <div className="sm:col-span-2 flex items-center gap-3 pt-1">
               <input
                 type="checkbox"
                 id="is_blocked"
@@ -134,7 +143,7 @@ export default function CustomerDialog({ open, onOpenChange, customer, onSaved }
               <label htmlFor="is_blocked" className="text-sm font-medium text-red-600 cursor-pointer select-none">
                 🚫 לקוח חסום
               </label>
-            </div>
+            </div>}
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>ביטול</Button>

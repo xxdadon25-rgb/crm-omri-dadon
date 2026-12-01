@@ -22,7 +22,8 @@ export default function DebtSummary() {
   const syncedRef = useRef(false);
 
   const { crmRole } = useAuth();
-  const canBlock = agentUiCaps(crmRole).canBlockCustomers;
+  const caps = agentUiCaps(crmRole);
+  const canBlock = caps.canBlockCustomers;
   const { data: customers = [], isLoading: loadingCustomers } = useQuery({
     queryKey: ["customers"],
     queryFn: () => base44.entities.Customer.list(),
@@ -163,6 +164,9 @@ export default function DebtSummary() {
   };
 
   const deleteInvoiceWithPayments = async (id) => {
+    // The one place both the single and the bulk delete pass through. An agent
+    // never deletes an invoice; the invoices table also denies it directly.
+    if (!caps.canWriteInvoices) throw new Error("מחיקת חשבונית היא פעולה של המנהל.");
     // ========================================================================
     // AN INVOICE WITH A CONFIRMED CREDIT DOCUMENT IS NOT DELETABLE
     // ========================================================================
@@ -403,7 +407,7 @@ export default function DebtSummary() {
                   <div style={{ padding: "14px 20px", borderBottom: "1px solid rgba(0,0,0,0.05)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                     <h3 style={{ fontSize: 13, fontWeight: 600, color: DARK, margin: 0, fontFamily: "'Heebo', sans-serif" }}>חשבוניות פתוחות ({selectedInvoices.length})</h3>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      {selectedInvoiceIds.size > 0 && (
+                      {caps.canWriteInvoices && selectedInvoiceIds.size > 0 && (
                         <button
                           onClick={() => setBulkDeleteOpen(true)}
                           disabled={deleting}
@@ -451,12 +455,17 @@ export default function DebtSummary() {
                                 <span className={`heillo-badge ${getPaymentStatusColor(inv.payment_status)}`}>{inv.payment_status}</span>
                               </td>
                               <td style={{ padding: "14px 20px" }}>
+                                {/* Deleting an invoice deletes its payments
+                                    and credit notes with it: the owner's act,
+                                    never an agent's. */}
+                                {caps.canWriteInvoices && (
                                 <button onClick={() => setDeleteInvoiceId(inv.id)}
                                   style={{ background: "none", border: "none", cursor: "pointer", color: MUTED, display: "flex", alignItems: "center", padding: 4, borderRadius: 6 }}
                                   onMouseEnter={e => e.currentTarget.style.color = "#ef4444"}
                                   onMouseLeave={e => e.currentTarget.style.color = MUTED}>
                                   <Trash2 style={{ width: 15, height: 15 }} />
                                 </button>
+                                )}
                               </td>
                             </tr>
                           );

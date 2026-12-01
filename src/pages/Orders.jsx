@@ -1,4 +1,6 @@
 import { useState, useMemo } from "react";
+import { useAuth } from "@/lib/AuthContext";
+import { agentUiCaps } from "@/lib/agentPermissions";
 import { learnPatterns } from "@/lib/saleLevelPattern";
 import { formatWhatsAppMessage } from "@/utils/formatWhatsAppMessage";
 import { useNavigate } from "react-router-dom";
@@ -93,6 +95,10 @@ export default function Orders() {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(new Set());
   const [deleting, setDeleting] = useState(false);
+  // Historical orders are read-only to an agent: editing one or deleting it
+  // would move the owner's stock and change a document it does not own.
+  const { crmRole } = useAuth();
+  const caps = agentUiCaps(crmRole);
   const [deleteId, setDeleteId] = useState(null);
   const [viewOrder, setViewOrder] = useState(null);
   const [editOrder, setEditOrder] = useState(null);
@@ -432,6 +438,13 @@ export default function Orders() {
   });
 
   const handleCreateInvoice = async (order) => {
+    // Issuing a tax document is the owner's act. The UI withholds the button;
+    // this refuses the call, so a stale handler cannot issue one either. The
+    // invoices table also carries a RESTRICTIVE insert deny for agents.
+    if (!caps.canWriteInvoices) {
+      toast.error("הפקת חשבונית היא פעולה של המנהל.");
+      return;
+    }
     // Step 4: fast guard via invoiced_at flag on the order itself
     if (order.invoiced_at) {
       toast.error("כבר הופקה חשבונית עבור הזמנה זו");
@@ -645,7 +658,7 @@ export default function Orders() {
 
       {/* ── Bulk selection bar ───────────────────────────────────────────── */}
       {/* OLD: <div className="bg-primary/5 border border-primary/20 rounded-lg p-3 mb-4 ..."> */}
-      {selected.size > 0 && (
+      {caps.canEditHistoricalOrders && selected.size > 0 && (
         <div style={{ background: "rgba(245,136,94,0.07)", border: "1px solid rgba(245,136,94,0.2)", borderRadius: 14, padding: "10px 16px", marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <span style={{ fontSize: 13, fontWeight: 500, color: DARK }}>נבחרו {selected.size} הזמנות</span>
           <button
@@ -725,8 +738,13 @@ export default function Orders() {
                     <div style={{ display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end" }}>
                       {[
                         { icon: Eye, action: () => setViewOrder(order), title: "צפיה" },
-                        { icon: Pencil, action: () => setEditOrder(order), title: "עריכה" },
-                        { icon: Trash2, action: () => setDeleteId(order.id), title: "מחיקה", danger: true },
+                        // Editing or deleting an existing order moves the
+                        // owner's stock and rewrites a document the agent does
+                        // not own: viewing is all an agent gets here.
+                        ...(caps.canEditHistoricalOrders ? [
+                          { icon: Pencil, action: () => setEditOrder(order), title: "עריכה" },
+                          { icon: Trash2, action: () => setDeleteId(order.id), title: "מחיקה", danger: true },
+                        ] : []),
                       ].map(({ icon: Icon, action, title, danger }) => (
                         <button
                           key={title}
@@ -759,7 +777,7 @@ export default function Orders() {
         )}
 
         {/* Bottom bulk-delete bar (duplicate of top, kept for UX parity) */}
-        {selected.size > 0 && (
+        {caps.canEditHistoricalOrders && selected.size > 0 && (
           <div style={{ borderTop: "1px solid rgba(0,0,0,0.04)", padding: "10px 20px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <span style={{ fontSize: 13, fontWeight: 500, color: DARK }}>נבחרו {selected.size} הזמנות</span>
             <button
@@ -805,10 +823,12 @@ export default function Orders() {
          open={!!viewOrder}
          onOpenChange={() => setViewOrder(null)}
          order={viewOrder}
-         onEdit={() => { setViewOrder(null); setEditOrder(viewOrder); }}
+         onEdit={caps.canEditHistoricalOrders
+           ? () => { setViewOrder(null); setEditOrder(viewOrder); }
+           : null}
          onDocument={() => handleGenerateDocument(viewOrder)}
          onBackToQuote={() => handleBackToQuote(viewOrder)}
-         onCreateInvoice={() => handleCreateInvoice(viewOrder)}
+         onCreateInvoice={caps.canWriteInvoices ? () => handleCreateInvoice(viewOrder) : null}
          creatingInvoice={creatingInvoice}
          customers={customers}
          quotes={quotes}

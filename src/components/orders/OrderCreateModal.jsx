@@ -15,8 +15,24 @@ import { toast } from "sonner";
 
 export default function OrderCreateModal({ open, onOpenChange, onCreated, getLastCustomerPrices, getSalePatterns }) {
   const queryClient = useQueryClient();
-  const { crmRole } = useAuth();
+  const { crmRole, user } = useAuth();
   const isAgent = crmRole === "agent";
+  // The agent's own name, from its profile. The owner keeps the hardcoded list;
+  // an agent is never offered Omri or Ben, and never picks who the order is for.
+  const { data: agentProfile } = useQuery({
+    queryKey: ["agent-profile", user?.id],
+    enabled: isAgent && !!user?.id,
+    queryFn: async () => {
+      const { data } = await supabase.from("sales_agent_profiles")
+        .select("display_name").eq("auth_user_id", user.id).maybeSingle();
+      return data ?? null;
+    },
+  });
+  // An under-40% order is refused by the server. The agent asks for approval
+  // from here, through the SAME request RPC the agent screen uses.
+  const [exceptionReason, setExceptionReason] = useState("");
+  const [needsException, setNeedsException] = useState(false);
+  const exceptionRequestId = useRef(null);
 
   const { data: customers = [] } = useQuery({
     queryKey: ["customers"],
@@ -52,6 +68,8 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
     items: [],
     notes: "",
     status: "ממתין לאישור",
+    // An agent order is always created unsupplied: only the owner marks an
+    // order supplied, and only that moves stock.
     fulfilled: null,
     vat_rate: businessSettings?.vat_rate || 17,
     agent: "",
@@ -149,6 +167,45 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
     }));
   };
 
+  // Reset per open, and force the agent defaults.
+  useEffect(() => {
+    if (!open) return;
+    if (isAgent) {
+      setForm(prev => ({ ...prev, fulfilled: false, status: "ממתין לאישור" }));
+      setNeedsException(false);
+      setExceptionReason("");
+    }
+  }, [open, isAgent]);
+  useEffect(() => {
+    if (!isAgent) return;
+    const name = agentProfile?.display_name;
+    if (name && form.agent !== name) setForm(prev => ({ ...prev, agent: name }));
+  }, [isAgent, agentProfile?.display_name]);
+
+  const requestMarginException = async () => {
+    if (!form.customer_id || form.items.length === 0) return;
+    if (!exceptionReason.trim()) { toast.error("יש לציין סיבה לבקשת החריגה"); return; }
+    setSaving(true);
+    try {
+      if (!exceptionRequestId.current) exceptionRequestId.current = crypto.randomUUID();
+      const { error } = await supabase.rpc("sales_agent_request_margin_exception", {
+        p_request_id: exceptionRequestId.current,
+        p_customer_id: form.customer_id,
+        p_items: form.items,
+        p_reason: exceptionReason.trim(),
+      });
+      if (error) throw error;
+      exceptionRequestId.current = null;
+      toast.success("בקשת החריגה נשלחה לאישור המנהל. לא נוצרה הזמנה ולא השתנה המלאי.");
+      setNeedsException(false);
+      onOpenChange(false);
+    } catch (err) {
+      toast.error("לא ניתן לשלוח את בקשת החריגה.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSave = async () => {
     if (!form.customer_id) { toast.error("יש לבחור לקוח"); return; }
     // An agent does not pick who the order belongs to: the server stamps the
@@ -204,7 +261,9 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
         });
         if (error) {
           if (/margin_below_minimum_request_exception/.test(error.message || "")) {
-            toast.error("ההזמנה מתחת ל־40% רווחיות. יש לבקש אישור מנהל במסך הזמנות הסוכן.");
+            // The approval request lives in this form now.
+            setNeedsException(true);
+            toast.error("ההזמנה מתחת ל־40% רווחיות. ניתן לבקש אישור מנהל כאן.");
             return;
           }
           throw error;
@@ -304,13 +363,20 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
             </div>
 
             <div className="space-y-1.5">
-              <Label>סוכן <span className="text-destructive">*</span></Label>
-              <Select value={form.agent} onValueChange={(val) => setForm({ ...form, agent: val })}>
-                <SelectTrigger className={!form.agent ? "border-destructive/50" : ""}><SelectValue placeholder="בחר סוכן" /></SelectTrigger>
-                <SelectContent>
-                  {AGENTS.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <Label>סוכן {!isAgent && <span className="text-destructive">*</span>}</Label>
+              {isAgent ? (
+                <div className="h-9 flex items-center px-3 rounded-md border border-input bg-muted/30 text-sm">
+                  {form.agent || agentProfile?.display_name
+                    || <span className="text-muted-foreground">—</span>}
+                </div>
+              ) : (
+                <Select value={form.agent} onValueChange={(val) => setForm({ ...form, agent: val })}>
+                  <SelectTrigger className={!form.agent ? "border-destructive/50" : ""}><SelectValue placeholder="בחר סוכן" /></SelectTrigger>
+                  <SelectContent>
+                    {AGENTS.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
 
             <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
@@ -346,8 +412,9 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
             </div>
           </div>
 
-          {/* Fulfilled — mandatory selection */}
-          <div className={`rounded-lg border-2 p-4 ${form.fulfilled === null ? "border-red-400 bg-red-50" : "border-border bg-muted/20"}`}>
+          {/* Fulfilled — the OWNER's decision only. An agent order is created
+              unsupplied, and only the owner marking it supplied moves stock. */}
+          {!isAgent && <div className={`rounded-lg border-2 p-4 ${form.fulfilled === null ? "border-red-400 bg-red-50" : "border-border bg-muted/20"}`}>
             <p className="text-sm font-semibold mb-3">
               האם ההזמנה סופקה ללקוח? <span className="text-red-500">*</span>
             </p>
@@ -378,7 +445,26 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
             {form.fulfilled === null && (
               <p className="text-xs text-red-500 mt-2">שדה חובה — יש לבחור אחת מהאפשרויות</p>
             )}
-          </div>
+          </div>}
+
+          {/* Under 40%: the approval request, in this form. The same RPC the
+              agent screen uses — not a second approval route. */}
+          {isAgent && needsException && (
+            <div className="rounded-lg border-2 border-orange-400 bg-orange-50 p-4">
+              <p className="text-sm font-semibold mb-2">
+                ההזמנה מתחת ל־40% רווחיות — בקשת אישור מנהל
+              </p>
+              <p className="text-xs text-muted-foreground mb-3">
+                לא תיווצר הזמנה ולא ישתנה המלאי עד לאישור המנהל.
+              </p>
+              <Input value={exceptionReason} className="mb-3"
+                onChange={(e) => setExceptionReason(e.target.value)}
+                placeholder="סיבת החריגה (חובה)" />
+              <Button type="button" onClick={requestMarginException} disabled={saving}>
+                שלח בקשת אישור
+              </Button>
+            </div>
+          )}
 
           {/* Notes */}
           <div className="space-y-1.5">

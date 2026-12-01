@@ -7,11 +7,9 @@
  */
 // Agent-facing screens are dedicated and read/write only through guarded RPCs.
 // Legacy CRM pages contain manager mutations and must remain manager-only.
+// What is left of the dedicated agent section. Everything else an agent does
+// happens in the original CRM pages.
 export const AGENT_ALLOWED_ROUTE_PATHS = Object.freeze([
-  "/agent-dashboard",
-  "/agent-orders",
-  "/agent-customers",
-  "/agent-collections",
   "/agent-commissions",
 ]);
 
@@ -53,6 +51,13 @@ export const AGENT_FORBIDDEN_ROUTE_PATHS = Object.freeze([
   "/price-migration",
   "/image-migration",
   "/portal-access",
+  // The four redundant agent-only pages: the agent works in the original CRM,
+  // so a second dashboard, order screen, customer list and collection tracker
+  // are duplicates. Only "העמלות שלי" remains of the agent section.
+  "/agent-dashboard",
+  "/agent-orders",
+  "/agent-customers",
+  "/agent-collections",
   // Manager-side agent administration.
   "/agent-exceptions",
   "/agent-management",
@@ -100,6 +105,13 @@ export function agentUiCaps(role) {
     canIssueCredit: !isAgent,
     canSeeMargin: !isAgent,
     canBlockCustomers: !isAgent,
+    // Commercial policy on a customer — terms, discounts, limits, blocking —
+    // stays the owner's, whoever created the customer.
+    canSetCommercialTerms: !isAgent,
+    canChangeFulfillment: !isAgent,
+    // An order that already exists is a document with stock and money behind
+    // it. An agent raises new ones; it never rewrites or removes an old one.
+    canEditHistoricalOrders: !isAgent,
   };
 }
 

@@ -1,5 +1,7 @@
 // Reports page
 import { useState, useMemo, useRef } from "react";
+import { useAuth } from "@/lib/AuthContext";
+import { supabase } from "@/api/supabaseClient";
 import { formatCurrency } from "@/utils/formatCurrency";
 import { documentProfit } from "@/lib/documentProfit";
 import { periodGrossProfit, creditProfit, monthKey } from "@/lib/periodProfit";
@@ -31,6 +33,34 @@ export default function Reports() {
   const [customEnd, setCustomEnd] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [agentFilter, setAgentFilter] = useState("all");
+  // THE AGENT FILTER IS LOCKED FOR AN AGENT. It reports on its own work, so
+  // "all agents" and the other names are not offered — the picker is replaced
+  // by the agent's own name, read from the server.
+  const { crmRole, user } = useAuth();
+  const isAgent = crmRole === "agent";
+  const { data: agentProfile } = useQuery({
+    queryKey: ["agent-profile", user?.id],
+    enabled: isAgent && !!user?.id,
+    queryFn: async () => {
+      const { data } = await supabase.from("sales_agent_profiles")
+        .select("display_name").eq("auth_user_id", user.id).maybeSingle();
+      return data ?? null;
+    },
+  });
+  // WHAT LIMITS AN AGENT'S REPORT IS THE SERVER, NOT THIS NAME.
+  //
+  // An agent's orders arrive through sales_agent_order_history, which returns
+  // only its assigned customers' orders; invoices, payments and customers are
+  // limited to the same customers by the agent read policies. Filtering those
+  // rows AGAIN by `order.agent === <the agent's name>` would quietly drop an
+  // assigned customer's older order — one raised before the agent existed, or
+  // entered with no agent name at all — and understate authorised sales on
+  // every figure on this page.
+  //
+  // So for an agent the name filter is not applied: the rows are already its
+  // own, and the label simply says whose report this is. For the owner nothing
+  // changes — "all agents" or a chosen name, exactly as before.
+  const effectiveAgentFilter = isAgent ? "all" : agentFilter;
 
   const { data: orders = [] } = useQuery({ queryKey: ["orders"], queryFn: () => base44.entities.Order.list("-created_date") });
   const { data: products = [] } = useQuery({ queryKey: ["products"], queryFn: () => base44.entities.Product.list("-created_date") });
@@ -91,7 +121,7 @@ export default function Reports() {
       const orderDate = new Date(order.date);
       const inDateRange = orderDate >= dateStart && orderDate <= dateEnd;
       const hasStatus = statusFilter === "all" || statusFilter === order.status;
-      const hasAgent = agentFilter === "all" || order.agent === agentFilter;
+      const hasAgent = effectiveAgentFilter === "all" || order.agent === effectiveAgentFilter;
       return inDateRange && hasStatus && hasAgent;
     });
   }, [orders, dateStart, dateEnd, statusFilter]);
@@ -168,10 +198,10 @@ export default function Reports() {
       .filter((o) => {
         if (!o.date) return false;
         const d = new Date(o.date);
-        return d >= today && d <= endOfDay(new Date()) && (statusFilter === "all" || statusFilter === o.status) && (agentFilter === "all" || o.agent === agentFilter);
+        return d >= today && d <= endOfDay(new Date()) && (statusFilter === "all" || statusFilter === o.status) && (effectiveAgentFilter === "all" || o.agent === effectiveAgentFilter);
       })
       .reduce((sum, o) => sum + (o.subtotal || o.total || 0), 0);
-  }, [orders, statusFilter, agentFilter]);
+  }, [orders, statusFilter, effectiveAgentFilter]);
 
   const salesMonth = useMemo(() => {
     const start = startOfMonth(new Date());
@@ -179,10 +209,10 @@ export default function Reports() {
       .filter((o) => {
         if (!o.date) return false;
         const d = new Date(o.date);
-        return d >= start && (statusFilter === "all" || statusFilter === o.status) && (agentFilter === "all" || o.agent === agentFilter);
+        return d >= start && (statusFilter === "all" || statusFilter === o.status) && (effectiveAgentFilter === "all" || o.agent === effectiveAgentFilter);
       })
       .reduce((sum, o) => sum + (o.subtotal || o.total || 0), 0);
-  }, [orders, statusFilter, agentFilter]);
+  }, [orders, statusFilter, effectiveAgentFilter]);
 
   const salesYear = useMemo(() => {
     const start = startOfYear(new Date());
@@ -190,10 +220,10 @@ export default function Reports() {
       .filter((o) => {
         if (!o.date) return false;
         const d = new Date(o.date);
-        return d >= start && (statusFilter === "all" || statusFilter === o.status) && (agentFilter === "all" || o.agent === agentFilter);
+        return d >= start && (statusFilter === "all" || statusFilter === o.status) && (effectiveAgentFilter === "all" || o.agent === effectiveAgentFilter);
       })
       .reduce((sum, o) => sum + (o.subtotal || o.total || 0), 0);
-  }, [orders, statusFilter, agentFilter]);
+  }, [orders, statusFilter, effectiveAgentFilter]);
 
   const totalOrders = filteredOrders.length;
   const avgPerOrder = totalOrders > 0 ? filteredOrders.reduce((sum, o) => sum + (o.subtotal || o.total || 0), 0) / totalOrders : 0;
@@ -557,7 +587,7 @@ export default function Reports() {
                     <td style={{ padding: "12px 15px", textAlign: "right" }}>{p.name}</td>
                     <td style={{ padding: "12px 15px", textAlign: "right" }}>{p.quantity}</td>
                     <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#2196f3" }}>₪{p.sales.toLocaleString()}</td>
-                    <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#4caf50" }}>₪{p.profit.toLocaleString()}</td>
+                    <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#4caf50" }}>{p.profit == null ? "ממתין להבהרה" : `₪${p.profit.toLocaleString()}`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -586,7 +616,7 @@ export default function Reports() {
                     <td style={{ padding: "12px 15px", textAlign: "right" }}>{c.name}</td>
                     <td style={{ padding: "12px 15px", textAlign: "right" }}>{c.orders}</td>
                     <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#2196f3" }}>₪{c.total.toLocaleString()}</td>
-                    <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#4caf50" }}>₪{c.profit.toLocaleString()}</td>
+                    <td style={{ padding: "12px 15px", textAlign: "right", fontWeight: "600", color: "#4caf50" }}>{c.profit == null ? "ממתין להבהרה" : `₪${c.profit.toLocaleString()}`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -676,6 +706,11 @@ export default function Reports() {
             <div>
               {/* OLD: <label className="text-sm font-medium mb-2 block">סוכן</label> */}
               <label style={{ fontSize: 12, fontWeight: 500, color: "#120F1C", display: "block", marginBottom: 6, fontFamily: "'Heebo', sans-serif" }}>סוכן</label>
+              {isAgent ? (
+                <div style={{ background: "#FFFFFF", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 14, height: 40, display: "flex", alignItems: "center", padding: "0 12px", fontSize: 13, color: "#120F1C", fontFamily: "'Heebo', sans-serif" }}>
+                  {agentProfile?.display_name || "—"}
+                </div>
+              ) : (
               <Select value={agentFilter} onValueChange={setAgentFilter}>
                 {/* OLD: <SelectTrigger> */}
                 <SelectTrigger style={{ background: "#FFFFFF", border: "1px solid rgba(0,0,0,0.08)", borderRadius: 14, height: 40, fontSize: 13, color: "#120F1C", fontFamily: "'Heebo', sans-serif" }}>
@@ -688,6 +723,7 @@ export default function Reports() {
                   ))}
                 </SelectContent>
               </Select>
+              )}
             </div>
 
             {dateRange === "custom" && (

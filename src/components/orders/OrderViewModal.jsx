@@ -192,9 +192,13 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
 
           {/* Action Buttons */}
           <div className="flex flex-col gap-2 pt-4 border-t">
-            <Button variant="outline" size="sm" onClick={onEdit} className="w-full">
-              ✏️ עריכה
-            </Button>
+            {/* No onEdit means the caller may not edit this order (an agent
+                viewing the owner's history); don't offer the button at all. */}
+            {onEdit && (
+              <Button variant="outline" size="sm" onClick={onEdit} className="w-full">
+                ✏️ עריכה
+              </Button>
+            )}
 
             {/* PDF sharing — uses native share sheet on mobile */}
             <DocumentActions
@@ -223,18 +227,22 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
               <TrendingUp className="w-4 h-4 ml-1" /> רווחיות
             </Button>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onCreateInvoice}
-              disabled={creatingInvoice}
-              className="w-full text-primary border-primary/30 bg-primary/5 hover:bg-primary/10"
-            >
-              {creatingInvoice
-                ? <Loader2 className="w-4 h-4 ml-1 animate-spin" />
-                : <FileText className="w-4 h-4 ml-1" />}
-              צור חשבונית
-            </Button>
+            {/* No onCreateInvoice means the caller may not issue one (an
+                agent): issuing a tax document is the owner's act. */}
+            {onCreateInvoice && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onCreateInvoice}
+                disabled={creatingInvoice}
+                className="w-full text-primary border-primary/30 bg-primary/5 hover:bg-primary/10"
+              >
+                {creatingInvoice
+                  ? <Loader2 className="w-4 h-4 ml-1 animate-spin" />
+                  : <FileText className="w-4 h-4 ml-1" />}
+                צור חשבונית
+              </Button>
+            )}
             {quote && (
               <Button variant="outline" size="sm" onClick={onBackToQuote} className="w-full text-blue-700 border-blue-200">
                 <ArrowLeft className="w-4 h-4 ml-1" /> חזור להצעת המחיר המקורית
