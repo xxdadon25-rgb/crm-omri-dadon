@@ -11,7 +11,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  agentOrderMargin, marginUnknownText, AGENT_MIN_MARGIN_PERCENT,
+  agentOrderMargin, marginUnknownText, normalizeAgentLineTotals,
+  AGENT_MIN_MARGIN_PERCENT,
 } from "../src/lib/agentOrderMargin.js";
 
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
@@ -141,9 +142,15 @@ test("several lines are summed in agora before the verdict", () => {
 test("the order form shows the live figure to an agent only, and saves the same way", () => {
   const modal = read("src/components/orders/OrderCreateModal.jsx");
   // Agent-only, and recomputed from the items and the catalogue.
-  assert.match(modal, /isAgent\s*\?\s*\n?\s*agentOrderMargin\(form\.items/);
+  assert.match(modal, /isAgent\s*\n?\s*\?\s*agentOrderMargin\(normalizeAgentLineTotals\(form\.items\)/);
   assert.match(modal, /\[isAgent, form\.items, productById\],/);
-  assert.match(modal, /\{isAgent && liveMargin && liveMargin\.status !== "empty" && \(/);
+  // Behind a button now, not always on screen, and the button sits with the
+  // actions rather than in the middle of the form.
+  assert.match(modal, /\{showMargin \? "הסתר רווחיות" : "רווחיות"\}/);
+  assert.match(modal, /\{showMargin && \(/);
+  assert.match(modal, /\{liveMargin && liveMargin\.status !== "empty" && \(/);
+  assert.ok(modal.indexOf("setShowMargin((v) => !v)") < modal.indexOf('"שומר..." : "צור הזמנה"'),
+    "the profitability button is not above צור הזמנה");
   // Approved / below-minimum is stated, with the minimum named.
   assert.match(modal, /מאושר — מעל \$\{AGENT_MIN_MARGIN_PERCENT\}%/);
   assert.match(modal, /מתחת למינימום \$\{AGENT_MIN_MARGIN_PERCENT\}%/);
@@ -163,7 +170,7 @@ test("the approval request appears at once, and stale state is dropped", () => {
   // Below the minimum opens the request panel with no failed save first, and a
   // server refusal outranks the browser's own figure.
   assert.match(modal,
-    /setNeedsException\(liveMargin\?\.status === "below_minimum" \|\| serverRefusedMargin\)/);
+    /const below = liveMargin\?\.status === "below_minimum" \|\| serverRefusedMargin;\s*\n\s*setNeedsException\(below\);/);
   assert.match(modal, /setServerRefusedMargin\(true\);/);
 
   // ONE FINGERPRINT of everything the margin depends on: the customer and
@@ -198,7 +205,7 @@ test("a reason typed for one order never travels to the next", () => {
     /if \(!exceptionRequestId\.current\) exceptionRequestId\.current = crypto\.randomUUID\(\)/);
   // Opening the form starts clean too.
   assert.match(modal,
-    /setNeedsException\(false\);\s*\n\s*setServerRefusedMargin\(false\);\s*\n\s*setExceptionReason\(""\);/);
+    /setNeedsException\(false\);\s*\n\s*setServerRefusedMargin\(false\);\s*\n\s*setShowMargin\(false\);\s*\n\s*setExceptionReason\(""\);/);
 });
 
 test("the last price a customer actually paid comes from every order, not the agent's", () => {
@@ -221,4 +228,73 @@ test("the last price a customer actually paid comes from every order, not the ag
   assert.match(modal, /lastPriceByProduct=\{lastPriceByProduct\}/);
   assert.match(read("src/components/documents/ItemsEditor.jsx"),
     /מחיר אחרון ללקוח/);
+});
+
+// ---------------------------------------------------------------------------
+// The rounding that made every discounted agent order fail.
+// ---------------------------------------------------------------------------
+
+test("a discounted line total is rounded the server's way, not the editor's", () => {
+  // The items editor stores qty * price * (1 - discount/100) as a plain float:
+  // 3 x 33.33 less 10% is 89.991. The server refuses that twice over — a third
+  // decimal would reach the invoice, and it is not what its own rounding gives.
+  const raw = [{ product_id: "11111111-1111-1111-1111-111111111111",
+    quantity: 3, unit_price: 33.33, discount: 10, total: 3 * 33.33 * 0.9 }];
+  assert.equal(raw[0].total, 89.991);
+  assert.equal(agentOrderMargin(raw, () => ({ buy_price: 10 })).reason,
+    "inconsistent_line_total");
+
+  const fixed = normalizeAgentLineTotals(raw);
+  assert.equal(fixed[0].total, 89.99);
+  const r = agentOrderMargin(fixed, () => ({ buy_price: 10 }));
+  assert.equal(r.status, "ok");
+  assert.equal(r.netRevenue, 89.99);
+
+  // It is the validation's own arithmetic, so a normalized line always passes
+  // the consistency test rather than being excused from it.
+  for (const [q, p, d] of [[3, 33.33, 10], [7, 1.11, 3], [2.5, 19.99, 7.5],
+                           [1, 0.01, 99], [13, 186.4, 12.5]]) {
+    const line = normalizeAgentLineTotals(
+      [{ product_id: "11111111-1111-1111-1111-111111111111",
+         quantity: q, unit_price: p, discount: d, total: q * p * (1 - d / 100) }]);
+    assert.equal(Math.round(line[0].total * 100) / 100, line[0].total,
+      `${q} x ${p} -${d}% still carries a third decimal`);
+    assert.notEqual(
+      agentOrderMargin(line, () => ({ buy_price: p / 2 })).reason,
+      "inconsistent_line_total", `${q} x ${p} -${d}% is still inconsistent`);
+  }
+});
+
+test("normalizing leaves an already-exact line, and anything unparseable, alone", () => {
+  const exact = [{ product_id: "x", quantity: 2, unit_price: 50, discount: 0, total: 100 }];
+  assert.equal(normalizeAgentLineTotals(exact)[0], exact[0], "an exact line was copied");
+  // A half-typed row must not be rewritten into a number.
+  const typing = [{ product_id: "x", quantity: "", unit_price: "33.", total: undefined }];
+  assert.equal(normalizeAgentLineTotals(typing)[0], typing[0]);
+  assert.deepEqual(normalizeAgentLineTotals(null), null);
+});
+
+test("the agent's payload and preview carry the rounded totals; the owner's do not", () => {
+  const modal = read("src/components/orders/OrderCreateModal.jsx");
+  // Entered lines are normalized for an agent only.
+  assert.match(modal,
+    /items: isAgent \? normalizeAgentLineTotals\(items\) : items/);
+  // The preview, the order RPC and the exception RPC all see the same lines.
+  assert.equal((modal.match(/normalizeAgentLineTotals\(form\.items\)/g) || []).length, 3);
+  // The owner's save still sends the editor's own items, untouched.
+  const ownerBranch = modal.slice(modal.indexOf('supabase.rpc("create_order_with_inventory"'));
+  assert.match(ownerBranch, /p_order: orderData/);
+  assert.ok(!/normalizeAgentLineTotals/.test(ownerBranch.slice(0, 400)),
+    "the owner's payload was normalized too");
+});
+
+test("below the minimum the block opens itself, since the request is inside it", () => {
+  const modal = read("src/components/orders/OrderCreateModal.jsx");
+  assert.match(modal, /if \(below\) setShowMargin\(true\);/);
+  // And the request action is inside the revealed block, after the figures.
+  const revealed = modal.slice(modal.indexOf("{showMargin && ("));
+  assert.ok(revealed.indexOf("רווח גולמי") < revealed.indexOf("בקשת אישור מנהל"),
+    "the approval request is not inside the profitability block");
+  // A fresh form starts closed.
+  assert.match(modal, /setShowMargin\(false\);/);
 });
