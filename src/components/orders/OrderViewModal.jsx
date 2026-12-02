@@ -11,6 +11,7 @@ import DocumentTotals from "@/components/documents/DocumentTotals";
 import ProfitabilityAccessDialog from "@/components/documents/ProfitabilityAccessDialog";
 import ProfitabilityModal from "@/components/documents/ProfitabilityModal";
 import { documentProfit } from "@/lib/documentProfit";
+import { useAuth } from "@/lib/AuthContext";
 
 // const statusColors = {
 //   "טיוטה": "bg-gray-100 text-gray-700",
@@ -35,9 +36,35 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
   // Older documents can carry items with no buy_price. Where the item still
   // knows its product, the cost is read from the catalog and merged into a COPY
   // — order.items is never mutated.
+  // AN AGENT'S COPY OF ITS OWN ORDER HAS NO COST IN IT.
+  //
+  // The cost shield strips buy_price, buy_level and the packaging purchase
+  // level out of every line an agent reads, and the agent catalogue carries a
+  // product's cost but not its purchase level — so neither source can cost a
+  // line. The owner has approved an agent seeing the profitability of its own
+  // customers' orders, and the server decides which those are: this reader
+  // checks the assignment and refuses any other order outright.
+  //
+  // What comes back is fed to the SAME documentProfit as the owner's, so the
+  // agent sees the owner's figures for that order, not a second calculation.
+  const { crmRole } = useAuth();
+  const isAgent = crmRole === "agent";
+  const [agentScopeVerified, setAgentScopeVerified] = useState(false);
+
   useEffect(() => {
-    if (!order?.id) { setEnrichedItems([]); return; }
+    if (!order?.id) { setEnrichedItems([]); setAgentScopeVerified(false); return; }
     const enrichItems = async () => {
+      if (isAgent) {
+        setAgentScopeVerified(false);
+        const { data, error } = await supabase.rpc(
+          "sales_agent_order_items_with_cost", { p_order_id: order.id });
+        // Fail closed: out of scope, or the reader is not deployed yet, and the
+        // popup shows an agent nothing rather than a figure it cannot stand by.
+        if (error || !Array.isArray(data)) { setEnrichedItems([]); return; }
+        setEnrichedItems(data);
+        setAgentScopeVerified(true);
+        return;
+      }
       const items = order.items || [];
       const missingIds = items
         .filter(i => (i.buy_price === undefined || i.buy_price === null || i.buy_price === "") && i.product_id)
@@ -57,7 +84,7 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
       }));
     };
     enrichItems();
-  }, [order?.id, order?.items]);
+  }, [order?.id, order?.items, isAgent]);
 
   // Identical formulas to Invoices.jsx — margin is over COST, not revenue.
   // ONE shared calculation for every document popup: the cost is normalised
@@ -262,6 +289,7 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
         <ProfitabilityModal
           open={profitabilityModalOpen}
           onOpenChange={setProfitabilityModalOpen}
+          agentScopeVerified={agentScopeVerified}
           totalCostNet={profit.totalCostNet}
           totalSalesNet={profit.totalSalesNet}
           totalProfit={profit.totalProfit}

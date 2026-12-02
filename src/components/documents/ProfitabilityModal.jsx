@@ -15,6 +15,14 @@ import { agentUiCaps } from "@/lib/agentPermissions";
 export default function ProfitabilityModal({
   open,
   onOpenChange,
+  // THE ONE EXCEPTION TO THE AGENT REFUSAL BELOW. A caller sets this only when
+  // the figures were computed from lines a SERVER reader handed back for an
+  // order the server confirmed is this agent's — see
+  // sales_agent_order_items_with_cost. It is not a permission: the permission
+  // is the assignment check inside that function, which the browser cannot
+  // reach past. Without it an agent still sees nothing, so invoices, quotes
+  // and the ledger are unchanged.
+  agentScopeVerified = false,
   totalCostNet,
   totalSalesNet,
   totalProfit,
@@ -30,7 +38,7 @@ export default function ProfitabilityModal({
   // the quote editor, the order view and the ledger preview — so refusing it
   // here covers all of them. The figures are the owner's profitability.
   const { crmRole } = useAuth();
-  if (!agentUiCaps(crmRole).canSeeMargin) return null;
+  if (!agentUiCaps(crmRole).canSeeMargin && !agentScopeVerified) return null;
   const pending = profitMargin === null || profitMargin === undefined;
   const money = (v) => (v ?? 0).toLocaleString("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const getProfitColor = (margin) => {

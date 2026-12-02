@@ -87,6 +87,12 @@ export default function AgentExceptions() {
         toast.success(decision === "approved" ? "החריגה אושרה" : "החריגה נדחתה");
       }
       await queryClient.invalidateQueries({ queryKey: ["sales-agent-margin-exceptions"] });
+      // The sidebar's red count is the same fact seen from elsewhere: a
+      // decision that leaves it standing is worse than no badge, so it is
+      // invalidated here rather than left to its own refetch interval. This
+      // runs whether the decision was accepted or refused — the refusal means
+      // someone else already decided, which also changes the count.
+      await queryClient.invalidateQueries({ queryKey: ["agent-exceptions-pending-count"] });
     } catch (err) {
       console.error("Sales agent exception decision failed",err);
       toast.error("לא ניתן לעדכן את הבקשה. לא בוצע שינוי.");
