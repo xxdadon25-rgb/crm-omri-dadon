@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import ItemsEditor from "@/components/documents/ItemsEditor";
 import DocumentTotals from "@/components/documents/DocumentTotals";
 import { toast } from "sonner";
+import { approvedExceptionWhatsAppShareUrl } from "@/lib/agentExceptionWhatsApp";
 import { agentOrderMargin, marginUnknownText, normalizeAgentLineTotals,
   AGENT_MIN_MARGIN_PERCENT } from "@/lib/agentOrderMargin";
 
@@ -261,23 +262,54 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
   const requestMarginException = async () => {
     if (!form.customer_id || form.items.length === 0) return;
     if (!exceptionReason.trim()) { toast.error("יש לציין סיבה לבקשת החריגה"); return; }
+
+    // Open a tab inside the user gesture; after an await, browsers often block
+    // popups. Never show the WhatsApp draft until the DB confirms the request.
+    const shareTab = window.open("about:blank", "_blank");
+    if (shareTab) shareTab.opener = null;
     setSaving(true);
     try {
       if (!exceptionRequestId.current) exceptionRequestId.current = crypto.randomUUID();
-      const { error } = await supabase.rpc("sales_agent_request_margin_exception", {
-        p_request_id: exceptionRequestId.current,
+      const id = exceptionRequestId.current;
+      const { data, error } = await supabase.rpc("sales_agent_request_margin_exception", {
+        p_request_id: id,
         p_customer_id: form.customer_id,
         p_items: normalizeAgentLineTotals(form.items),
         p_reason: exceptionReason.trim(),
       });
       if (error) throw error;
+      const shareUrl = approvedExceptionWhatsAppShareUrl({
+        agentName: agentProfile?.display_name,
+        customerName: form.customer_name,
+        marginPercent: data?.margin_pct,
+        reason: data?.reason || exceptionReason.trim(),
+        requestId: data?.id || id,
+      });
       exceptionRequestId.current = null;
-      toast.success("בקשת החריגה נשלחה לאישור המנהל. לא נוצרה הזמנה ולא השתנה המלאי.");
+      let whatsappOpened = false;
+      try {
+        if (shareTab && !shareTab.closed) {
+          shareTab.location.replace(shareUrl);
+          whatsappOpened = true;
+        }
+      } catch {
+        // If the popup was blocked, offer a real user-click fallback.
+      }
+      toast.success(whatsappOpened
+        ? "הבקשה נשמרה במערכת. בחר עומרי ובן (או קבוצה) ב-WhatsApp ולחץ שלח."
+        : "הבקשה נשמרה במערכת, אך WhatsApp לא נפתח אוטומטית.", {
+        duration: 15000,
+        action: {
+          label: whatsappOpened ? "פתח שוב WhatsApp" : "פתח WhatsApp",
+          onClick: () => window.open(shareUrl, "_blank", "noopener,noreferrer"),
+        },
+      });
       setServerRefusedMargin(false);
       setNeedsException(false);
       onOpenChange(false);
     } catch (err) {
-      toast.error("לא ניתן לשלוח את בקשת החריגה.");
+      if (shareTab && !shareTab.closed) shareTab.close();
+      toast.error("לא ניתן לשמור את בקשת החריגה. WhatsApp לא נפתח.");
     } finally {
       setSaving(false);
     }
@@ -611,8 +643,12 @@ export default function OrderCreateModal({ open, onOpenChange, onCreated, getLas
                     onChange={(e) => setExceptionReason(e.target.value)}
                     placeholder="סיבת החריגה (חובה)" />
                   <Button type="button" onClick={requestMarginException} disabled={saving}>
-                    שלח בקשת אישור
-                  </Button>
+                      {saving ? "שומר בקשה..." : "שלח בקשת אישור + WhatsApp"}
+                    </Button>
+                    <p className="text-xs text-muted-foreground mt-2">
+                      הבקשה נשמרת אצל המנהל, ואז נפתח WhatsApp עם הודעה מוכנה.
+                      יש לבחור עומרי ובן או קבוצה משותפת וללחוץ ״שלח״.
+                    </p>
                 </div>
               )}
                 </>
