@@ -164,7 +164,7 @@ begin
   if p_amount is null or p_amount<=0 or p_amount>10000000
      or round(p_amount,2)<>p_amount
      or p_period_month is null or extract(day from p_period_month)<>1
-     or p_recorder_label not in ('עומרי','בן')
+     or p_recorder_label is null or p_recorder_label not in ('עומרי','בן')
      or length(coalesce(p_notes,''))>1000
   then raise exception 'invalid_commission_payout'; end if;
 
