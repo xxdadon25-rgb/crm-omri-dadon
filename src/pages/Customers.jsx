@@ -153,29 +153,91 @@ export default function Customers() {
     setSelectedCustomers(isAllSelected ? new Set() : new Set(filtered.map(c => c.id)));
   };
 
+  // Owner deletion is a single audited transaction on the server. An agent
+  // retains the existing restricted customer-delete RPC for customers it made.
+  const deleteCustomerSafely = async (id) => {
+    if (crmRole === "manager") {
+      const { data, error } = await supabase.rpc("manager_delete_customer_safely",
+        { p_customer_id: id });
+      if (error) throw error;
+      if (data !== true) throw new Error("customer_delete_not_completed");
+    } else {
+      await base44.entities.Customer.delete(id);
+    }
+  };
+
+  const customerDeleteError = (error) => {
+    const code = String(error?.message || "");
+    if (code.includes("customer_has_business_history")) {
+      return "לא ניתן למחוק לקוח עם הזמנות, חשבוניות, תשלומים, הצעות מחיר או פעילות עסקית. המידע נשמר.";
+    }
+    if (code.includes("customer_has_active_exception")) {
+      return "ללקוח קיימת בקשת חריגה שעדיין בטיפול או הזמנה פעילה. יש לסיים את הטיפול לפני מחיקה.";
+    }
+    if (code.includes("customer_not_created_by_agent")) {
+      return "שי רשאי למחוק רק לקוחות שיצר בעצמו.";
+    }
+    if (code.includes("customer_has_financial_history")) {
+      return "לא ניתן למחוק לקוח עם היסטוריה כספית.";
+    }
+    if (code.includes("customer_not_found_or_not_owned") || code.includes("customer_not_found")) {
+      return "הלקוח לא נמצא או שאין הרשאה למחוק אותו.";
+    }
+    return "מחיקת הלקוח נכשלה. לא בוצע שינוי בנתונים.";
+  };
+
   const handleDelete = async () => {
     const idToDelete = deleteId;
+    if (!idToDelete || deleting) return;
+    setDeleting(true);
     try {
-      await base44.entities.Customer.delete(idToDelete);
-      queryClient.setQueryData(["customers"], (old = []) => (old || []).filter(c => c.id !== idToDelete));
-      toast.success("לקוח נמחק");
+      await deleteCustomerSafely(idToDelete);
+      queryClient.setQueryData(["customers"], (old = []) =>
+        (old || []).filter(c => c.id !== idToDelete));
+      await queryClient.invalidateQueries({ queryKey: ["customers"] });
+      toast.success("הלקוח נמחק בהצלחה");
     } catch (err) {
-      console.error('[handleDelete] error:', err);
-      toast.error("שגיאה במחיקת הלקוח");
+      console.error("[handleDelete] error:", err);
+      toast.error(customerDeleteError(err));
     } finally {
+      setDeleting(false);
       setDeleteId(null);
     }
   };
 
   const handleBulkDelete = async () => {
+    if (deleting) return;
     setDeleting(true);
     const ids = [...selectedCustomers];
-    setSelectedCustomers(new Set());
     setBulkDeleteOpen(false);
-    await Promise.allSettled(ids.map(id => base44.entities.Customer.delete(id)));
-    queryClient.setQueryData(["customers"], (old = []) => (old || []).filter(c => !ids.includes(c.id)));
-    toast.success(`${ids.length} לקוחות נמחקו`);
-    setDeleting(false);
+    const deletedIds = [];
+    const failed = [];
+    try {
+      // A batch may include protected customers. Never claim all were deleted
+      // or hide failed customers. Handle each deletion independently.
+      for (const id of ids) {
+        try {
+          await deleteCustomerSafely(id);
+          deletedIds.push(id);
+        } catch (err) {
+          console.error("[handleBulkDelete] failed customer", id, err);
+          failed.push({ id, reason: customerDeleteError(err) });
+        }
+      }
+      if (deletedIds.length) {
+        const successful = new Set(deletedIds);
+        queryClient.setQueryData(["customers"], (old = []) =>
+          (old || []).filter(c => !successful.has(c.id)));
+      }
+      setSelectedCustomers(new Set(failed.map(x => x.id)));
+      await queryClient.invalidateQueries({ queryKey: ["customers"] });
+      if (deletedIds.length) toast.success(`${deletedIds.length} לקוחות נמחקו`);
+      if (failed.length) {
+        toast.error(`${failed.length} לקוחות לא נמחקו. ${failed[0].reason}`, { duration: 8500 });
+      }
+    } finally {
+      setDeleting(false);
+    }
   };
 
   // ── Heillo design tokens (inline where CSS vars not available) ──
@@ -470,7 +532,7 @@ export default function Customers() {
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-row-reverse gap-2">
             <AlertDialogCancel>ביטול</AlertDialogCancel>
-            <Button variant="destructive" onClick={handleDelete}>מחק</Button>
+            <Button variant="destructive" onClick={handleDelete} disabled={deleting}>{deleting ? "מוחק..." : "מחק"}</Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
