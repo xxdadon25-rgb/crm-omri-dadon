@@ -80,15 +80,25 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
       { p_order_id: order.id, p_access_code: accessCode });
     // Another order was selected, or the popup was closed, while this was out.
     if (token !== profitabilityToken.current) return false;
-    // Fail closed: a wrong code, an order out of scope, or a reader that is
-    // not deployed yet. The popup shows an agent nothing rather than a figure
-    // it cannot stand by.
-    if (error || !Array.isArray(data)) {
+
+    // A REFUSAL ARRIVES AS A VALUE, NOT AN ERROR.
+    //
+    // The reader cannot raise on a wrong code: raising would roll back the
+    // failed-attempt record that the lockout counts, so it answers
+    // {ok: false, reason} instead. Anything that is not an explicit ok with an
+    // array of lines is a refusal — a wrong code, an order out of this agent's
+    // scope, or a reader that is not deployed yet — and nothing is shown.
+    const denied = error || !data || data.ok !== true || !Array.isArray(data.items);
+    if (denied) {
       setEnrichedItems([]);
       setAgentScopeVerified(false);
+      // Being locked out is not another wrong guess, and the dialog says so.
+      if ((error?.message || "").includes("too_many_attempts")) {
+        throw new Error("יותר מדי ניסיונות שגויים. נסה שוב בעוד 15 דקות.");
+      }
       return false;
     }
-    setEnrichedItems(data);
+    setEnrichedItems(data.items);
     setAgentScopeVerified(true);
     return true;
   };

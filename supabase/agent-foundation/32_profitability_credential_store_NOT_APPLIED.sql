@@ -21,9 +21,12 @@
 --   silently rewritten. See the note at the bottom.
 --
 -- WHAT THIS MIGRATION DOES
---   1. A private credential store: business_private_settings, RLS on and NO
---      policies at all, so no role reaches it through the API — only the
---      SECURITY DEFINER functions below, which decide for themselves.
+--   1. A private credential store in a schema the API does not expose at all:
+--      app_private. PostgREST serves only the schemas Supabase is configured
+--      to expose (public, graphql_public), and `usage` on app_private is
+--      revoked from anon and authenticated on top of that. RLS is enabled with
+--      NO policies as a third layer. Only the SECURITY DEFINER functions below
+--      reach these tables, and they decide for themselves.
 --   2. The code is kept as a bcrypt hash, so the store does not hold the
 --      secret either. Nothing in the database can tell anyone the code; it can
 --      only say yes or no to one that is offered.
@@ -48,20 +51,33 @@
 begin;
 
 -- ---------------------------------------------------------------------------
--- 1. The store. No policies, on purpose: RLS with none denies everyone.
+-- 1. The store, in a schema no API request can reach.
+--
+-- Three independent layers, because one of them being misconfigured later
+-- should not be enough: the schema is not exposed by PostgREST, `usage` on it
+-- is revoked from the API roles, and RLS is on with no policies.
 -- ---------------------------------------------------------------------------
-create table if not exists public.business_private_settings (
+create schema if not exists app_private;
+
+revoke all on schema app_private from public, anon, authenticated;
+grant usage on schema app_private to postgres, service_role;
+
+comment on schema app_private is
+  'Server-side only. Not exposed through PostgREST and not granted to anon or '
+  'authenticated: reached solely by SECURITY DEFINER functions in public.';
+
+create table if not exists app_private.business_private_settings (
   user_id uuid primary key references auth.users(id) on delete cascade,
   profitability_code_hash text,
   updated_at timestamptz not null default now()
 );
 
-alter table public.business_private_settings enable row level security;
-alter table public.business_private_settings force row level security;
+alter table app_private.business_private_settings enable row level security;
+alter table app_private.business_private_settings force row level security;
 
-revoke all on table public.business_private_settings from public, anon, authenticated;
+revoke all on table app_private.business_private_settings from public, anon, authenticated;
 
-comment on table public.business_private_settings is
+comment on table app_private.business_private_settings is
   'Private per-owner credentials. RLS is on with NO policies, and no role '
   'holds a grant: it is reachable only through the SECURITY DEFINER functions '
   'in this migration. Never add a policy here — a credential that an API '
@@ -73,18 +89,18 @@ comment on table public.business_private_settings is
 -- One row per caller. Only failures are counted: a correct code resets the
 -- window, so ordinary use never accumulates.
 -- ---------------------------------------------------------------------------
-create table if not exists public.profitability_code_attempts (
+create table if not exists app_private.profitability_code_attempts (
   actor_auth_id uuid primary key references auth.users(id) on delete cascade,
   failed_count integer not null default 0,
   window_started_at timestamptz not null default now(),
   last_failed_at timestamptz
 );
 
-alter table public.profitability_code_attempts enable row level security;
-alter table public.profitability_code_attempts force row level security;
-revoke all on table public.profitability_code_attempts from public, anon, authenticated;
+alter table app_private.profitability_code_attempts enable row level security;
+alter table app_private.profitability_code_attempts force row level security;
+revoke all on table app_private.profitability_code_attempts from public, anon, authenticated;
 
-comment on table public.profitability_code_attempts is
+comment on table app_private.profitability_code_attempts is
   'Wrong profitability-code answers per caller. Written only by '
   'public.verify_profitability_access_code. Not readable through the API: a '
   'caller learning its own remaining attempts is a hint it does not need.';
@@ -95,7 +111,7 @@ comment on table public.profitability_code_attempts is
 -- The screens treat a blank code as '1234', so a business that never set one
 -- gets that same effective code here and nothing changes for it either.
 -- ---------------------------------------------------------------------------
-insert into public.business_private_settings (user_id, profitability_code_hash)
+insert into app_private.business_private_settings (user_id, profitability_code_hash)
 select bs.user_id,
        extensions.crypt(
          coalesce(nullif(btrim(bs.profitability_access_code), ''), '1234'),
@@ -103,6 +119,80 @@ select bs.user_id,
 from public.business_settings bs
 where bs.user_id is not null
 on conflict (user_id) do nothing;
+
+-- ---------------------------------------------------------------------------
+-- 3b. THE THROTTLE, AS TWO FUNCTIONS BOTH SIDES SHARE.
+--
+-- WHY A FAILURE MAY NOT BE RAISED. `raise exception` aborts the transaction,
+-- and PostgREST wraps a request in one — so a function that recorded a wrong
+-- answer and then raised would have the record rolled back with everything
+-- else, and the counter would never move. Ten thousand guesses would each cost
+-- nothing.
+--
+-- So nothing below raises on a wrong code. The attempt is recorded, the
+-- function RETURNS a denial, and the caller treats that as a refusal. Only
+-- being locked out raises, and that happens before any write.
+-- ---------------------------------------------------------------------------
+create or replace function app_private.profitability_attempts_guard(
+  p_actor uuid
+)
+returns void
+language plpgsql volatile
+set search_path = ''
+as $guard$
+declare v_attempt app_private.profitability_code_attempts%rowtype;
+begin
+  select * into v_attempt
+  from app_private.profitability_code_attempts a
+  where a.actor_auth_id = p_actor
+  for update;
+
+  -- Ten failures inside the window and the function stops looking at codes
+  -- at all. Raised BEFORE anything is written, so there is nothing to lose.
+  if found and v_attempt.window_started_at > now() - interval '15 minutes'
+     and v_attempt.failed_count >= 10
+  then raise exception 'too_many_attempts'; end if;
+end
+$guard$;
+
+create or replace function app_private.profitability_attempt_failed(
+  p_actor uuid
+)
+returns void
+language plpgsql volatile
+set search_path = ''
+as $failed$
+begin
+  insert into app_private.profitability_code_attempts
+    (actor_auth_id, failed_count, window_started_at, last_failed_at)
+  values (p_actor, 1, now(), now())
+  on conflict (actor_auth_id) do update
+    set failed_count = case
+          when app_private.profitability_code_attempts.window_started_at
+                 > now() - interval '15 minutes'
+          then app_private.profitability_code_attempts.failed_count + 1
+          else 1 end,
+        window_started_at = case
+          when app_private.profitability_code_attempts.window_started_at
+                 > now() - interval '15 minutes'
+          then app_private.profitability_code_attempts.window_started_at
+          else now() end,
+        last_failed_at = now();
+end
+$failed$;
+
+create or replace function app_private.profitability_attempts_clear(
+  p_actor uuid
+)
+returns void
+language plpgsql volatile
+set search_path = ''
+as $clear$
+begin
+  delete from app_private.profitability_code_attempts
+   where actor_auth_id = p_actor;
+end
+$clear$;
 
 -- ---------------------------------------------------------------------------
 -- 4. Setting a new code. The owner only; never an agent, never anon.
@@ -115,7 +205,9 @@ create or replace function public.set_profitability_access_code(
   p_current_code text,
   p_new_code text
 )
-returns void
+-- A DENIAL IS A RETURN VALUE, NOT AN EXCEPTION. A wrong current code is a
+-- failed attempt and must stay recorded; raising would roll the record back.
+returns jsonb
 language plpgsql volatile security definer
 set search_path = ''
 as $set$
@@ -126,26 +218,38 @@ begin
   if v_caller is null then raise exception 'not_authenticated'; end if;
 
   -- Only the owner of a business_settings row sets that business's code. An
-  -- agent has no row of its own, so it is refused here.
+  -- agent has no row of its own, so it is refused here. Not an attempt: it is
+  -- not a guess at a code.
   if not exists (select 1 from public.business_settings bs
                   where bs.user_id = v_caller)
-  then raise exception 'not_a_business_owner'; end if;
+  then return jsonb_build_object('ok', false, 'reason', 'not_a_business_owner'); end if;
 
   if p_new_code is null or length(btrim(p_new_code)) < 4
      or length(btrim(p_new_code)) > 64
-  then raise exception 'invalid_new_code'; end if;
+  then return jsonb_build_object('ok', false, 'reason', 'invalid_new_code'); end if;
+
+  -- CHANGING THE CODE IS RATE LIMITED TOO. It takes the current code, so it is
+  -- another way to guess it, and it shares the one counter — ten failures
+  -- across both paths, not ten each.
+  perform app_private.profitability_attempts_guard(v_caller);
 
   select ps.profitability_code_hash into v_hash
-  from public.business_private_settings ps where ps.user_id = v_caller;
+  from app_private.business_private_settings ps where ps.user_id = v_caller;
 
   -- A business with no stored hash yet is in the state this migration seeds,
   -- so this cannot be used to set a first code without knowing the old one.
-  if v_hash is null then raise exception 'code_not_initialised'; end if;
-  if p_current_code is null
-     or extensions.crypt(p_current_code, v_hash) <> v_hash
-  then raise exception 'profitability_code_invalid'; end if;
+  if v_hash is null
+  then return jsonb_build_object('ok', false, 'reason', 'code_not_initialised'); end if;
 
-  update public.business_private_settings
+  if p_current_code is null
+     or extensions.crypt(p_current_code, v_hash) <> v_hash then
+    perform app_private.profitability_attempt_failed(v_caller);
+    return jsonb_build_object('ok', false, 'reason', 'profitability_code_invalid');
+  end if;
+
+  perform app_private.profitability_attempts_clear(v_caller);
+
+  update app_private.business_private_settings
      set profitability_code_hash =
            extensions.crypt(btrim(p_new_code), extensions.gen_salt('bf')),
          updated_at = now()
@@ -154,8 +258,17 @@ begin
   -- Keep the public column empty whatever the client sends.
   update public.business_settings set profitability_access_code = null
    where user_id = v_caller;
+
+  return jsonb_build_object('ok', true);
 end
 $set$;
+
+-- The helpers are app_private, so no API role can call them directly even
+-- though they are volatile.
+revoke all on function app_private.profitability_attempts_guard(uuid),
+  app_private.profitability_attempt_failed(uuid),
+  app_private.profitability_attempts_clear(uuid)
+  from public, anon, authenticated;
 
 revoke all on function public.set_profitability_access_code(text, text)
   from public, anon, authenticated;
@@ -180,7 +293,6 @@ declare
   v_caller uuid := auth.uid();
   v_owner uuid;
   v_hash text;
-  v_attempt public.profitability_code_attempts%rowtype;
   v_ok boolean;
 begin
   if v_caller is null then raise exception 'not_authenticated'; end if;
@@ -209,44 +321,25 @@ begin
   -- THE THROTTLE, BEFORE THE COMPARISON. Ten failures in fifteen minutes and
   -- the function stops answering, so a four-character code is not simply
   -- enumerated. The window is per caller, which is the identity an attacker
-  -- would have to keep creating to get past it.
-  select * into v_attempt
-  from public.profitability_code_attempts a
-  where a.actor_auth_id = v_caller
-  for update;
-
-  if found and v_attempt.window_started_at > now() - interval '15 minutes'
-     and v_attempt.failed_count >= 10
-  then raise exception 'too_many_attempts'; end if;
+  -- would have to keep creating to get past it. Shared with the code-change
+  -- path: ten failures across both, not ten each.
+  perform app_private.profitability_attempts_guard(v_caller);
 
   select ps.profitability_code_hash into v_hash
-  from public.business_private_settings ps where ps.user_id = v_owner;
+  from app_private.business_private_settings ps where ps.user_id = v_owner;
   if v_hash is null then raise exception 'code_not_initialised'; end if;
 
   v_ok := p_code is not null and extensions.crypt(p_code, v_hash) = v_hash;
 
   if v_ok then
     -- A correct answer clears the record: ordinary use never accumulates.
-    delete from public.profitability_code_attempts
-     where actor_auth_id = v_caller;
+    perform app_private.profitability_attempts_clear(v_caller);
     return true;
   end if;
 
-  insert into public.profitability_code_attempts
-    (actor_auth_id, failed_count, window_started_at, last_failed_at)
-  values (v_caller, 1, now(), now())
-  on conflict (actor_auth_id) do update
-    set failed_count = case
-          when public.profitability_code_attempts.window_started_at
-                 > now() - interval '15 minutes'
-          then public.profitability_code_attempts.failed_count + 1
-          else 1 end,
-        window_started_at = case
-          when public.profitability_code_attempts.window_started_at
-                 > now() - interval '15 minutes'
-          then public.profitability_code_attempts.window_started_at
-          else now() end,
-        last_failed_at = now();
+  -- RECORDED AND RETURNED, NEVER RAISED. See 3b: an exception here would roll
+  -- the record back with the transaction and the counter would never move.
+  perform app_private.profitability_attempt_failed(v_caller);
   return false;
 end
 $verify$;
@@ -315,8 +408,8 @@ commit;
 --    where user_id is not null;          -- re-exposes it to anon, as before
 --   drop function if exists public.verify_profitability_access_code(text);
 --   drop function if exists public.set_profitability_access_code(text, text);
---   drop table if exists public.profitability_code_attempts;
---   drop table if exists public.business_private_settings;
+--   drop table if exists app_private.profitability_code_attempts;
+--   drop table if exists app_private.business_private_settings;
 --   commit;
 --
 -- Frontend callers must be rolled back together with this: after the rollback

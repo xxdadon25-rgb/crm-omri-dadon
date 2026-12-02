@@ -28,7 +28,9 @@ export default function Settings() {
   const [form, setForm] = useState({
     business_name: "", logo_url: "", phone: "", email: "",
     address: "", tax_id: "", vat_rate: 17, quote_counter: 1000, invoice_counter: 1000,
-    api_url: "", api_key: "", api_secret: "", api_company_id: "",
+    // The accounting credentials are NOT part of this form any more: this
+    // table is readable by anon. They are set on the API settings screen,
+    // through set_accounting_credentials, and stored in app_private.
     // The access code is NOT part of this form any more. It is set through
     // its own RPC and kept as a hash; carrying it here would mean sending a
     // credential to a table anon can read.
@@ -55,10 +57,6 @@ export default function Settings() {
         vat_rate: existing.vat_rate ?? 17,
         quote_counter: existing.quote_counter ?? 1000,
         invoice_counter: existing.invoice_counter ?? 1000,
-        api_url: existing.api_url || "",
-        api_key: existing.api_key || "",
-        api_secret: existing.api_secret || "",
-        api_company_id: existing.api_company_id || "",
         whatsapp_template: existing.whatsapp_template || "שלום {שם},\n\n{סוג_מסמך} שלך מוכנה.\n\nמספר: {מספר}\nסך הכול לתשלום: ₪{סכום}\n\nתודה שבחרת בא.ד שיווק והפצה.",
       });
     }
@@ -296,30 +294,15 @@ export default function Settings() {
         </div>
         {/* OLD: <p className="text-sm text-muted-foreground mb-4"> */}
         <p style={{ fontSize: 13, color: MUTED, margin: "0 0 16px", fontFamily: "'Heebo', sans-serif" }}>הגדר פרטי חיבור למערכת החשבוניות של רואה החשבון שלך. לאחר ההגדרה יופיע כפתור "הפק חשבונית" בכל חשבונית.</p>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-          <div style={{ gridColumn: "1 / -1", ...fieldGap }}>
-            <label style={labelStyle}>API URL</label>
-            <input className="heillo-input" dir="ltr" placeholder="https://api.example.com/invoices" value={form.api_url} onChange={(e) => setForm({ ...form, api_url: e.target.value })} />
-          </div>
-          <div style={fieldGap}>
-            <label style={labelStyle}>API Key</label>
-            <input className="heillo-input" dir="ltr" type="password" placeholder="your-api-key" value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} />
-          </div>
-          <div style={fieldGap}>
-            <label style={labelStyle}>Secret Key</label>
-            <input className="heillo-input" dir="ltr" type="password" placeholder="your-secret-key" value={form.api_secret} onChange={(e) => setForm({ ...form, api_secret: e.target.value })} />
-          </div>
-          <div style={fieldGap}>
-            <label style={labelStyle}>Company ID</label>
-            <input className="heillo-input" dir="ltr" placeholder="12345" value={form.api_company_id} onChange={(e) => setForm({ ...form, api_company_id: e.target.value })} />
-          </div>
-        </div>
-        {/* OLD: <div className="mt-4"><Button onClick={handleSave} disabled={saving} variant="outline"> */}
-        <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid rgba(0,0,0,0.05)" }}>
-          <button className="heillo-btn-primary" onClick={handleSave} disabled={saving} style={{ display: "inline-flex", alignItems: "center", gap: 7, opacity: saving ? 0.7 : 1 }}>
-            <Save style={{ width: 14, height: 14 }} /> {saving ? "שומר..." : "שמירת הגדרות API"}
-          </button>
-        </div>
+        {/* THE CREDENTIALS ARE NOT EDITED HERE ANY MORE.
+            They used to be four inputs on this form, which saved them into
+            business_settings — a table anon can select. They are set on the
+            API settings screen now, which writes them into a schema the API
+            does not serve and never receives the key or the secret back. */}
+        <p style={{ fontSize: 13, color: MUTED, margin: 0, fontFamily: "'Heebo', sans-serif" }}>
+          פרטי החיבור (URL, API Key, Secret, Company ID) מוגדרים במסך
+          <strong> הגדרות API</strong>. הם נשמרים באחסון מוגן ואינם נשלחים חזרה לדפדפן.
+        </p>
       </div>
 
       {/* WhatsApp template card */}

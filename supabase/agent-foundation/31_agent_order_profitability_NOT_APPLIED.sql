@@ -58,7 +58,16 @@
 -- into a private store as a bcrypt hash and empties that column; this function
 -- asks that store, which is rate limited and can only say yes or no.
 --
--- A wrong code raises one indistinguishable error and returns nothing.
+-- A REFUSAL IS A RETURN VALUE, NOT AN EXCEPTION.
+--
+-- `raise exception` aborts the transaction, and PostgREST wraps a request in
+-- one — so raising after the verifier recorded a wrong answer would roll that
+-- record back and the lockout counter would never move. Ten thousand guesses
+-- would each cost nothing. So this function answers
+--     {"ok": false, "reason": "..."}
+-- and the caller treats anything that is not ok as a refusal and shows no
+-- figures. Only a caller with no session, or one already locked out, raises —
+-- and neither of those has a record to lose.
 --
 -- Requires 01_schema (profiles, assignments), orders, and
 -- 32_profitability_credential_store — APPLY 32 FIRST. Without it
@@ -86,7 +95,9 @@ declare
   v_order public.orders%rowtype;
 begin
   if v_caller is null then raise exception 'not_authenticated'; end if;
-  if p_order_id is null then raise exception 'invalid_order'; end if;
+  if p_order_id is null then
+    return jsonb_build_object('ok', false, 'reason', 'invalid_order');
+  end if;
 
   select ap.owner_auth_id into v_owner
   from public.sales_agent_profiles ap
@@ -96,7 +107,9 @@ begin
   select * into v_order
   from public.orders o
   where o.id = p_order_id and o.user_id = v_owner;
-  if not found then raise exception 'order_not_in_agent_scope'; end if;
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', 'order_not_in_agent_scope');
+  end if;
 
   -- THE ASSIGNMENT IS THE PERMISSION. Not the order's `agent` text column:
   -- that is a label, it is blank on everything raised before the agent
@@ -106,19 +119,25 @@ begin
     select 1 from public.sales_agent_customer_assignments ca
     where ca.agent_auth_id = v_caller
       and ca.customer_id = v_order.customer_id
-  ) then raise exception 'order_not_in_agent_scope'; end if;
+  ) then
+    return jsonb_build_object('ok', false, 'reason', 'order_not_in_agent_scope');
+  end if;
 
   -- THE CODE, answered by the private store. It resolves this caller's
-  -- business from the same active agent profile checked above, counts the
+  -- business from the same active agent profile checked above, RECORDS the
   -- failure if there is one, and refuses to answer at all after ten in
-  -- fifteen minutes. One error for a missing code and for a wrong one: a
-  -- caller learns only that it was refused.
-  if not public.verify_profitability_access_code(p_access_code)
-  then raise exception 'profitability_code_invalid'; end if;
+  -- fifteen minutes (which is the one case that raises, before any write).
+  -- One reason for a missing code and for a wrong one: a caller learns only
+  -- that it was refused.
+  if not public.verify_profitability_access_code(p_access_code) then
+    return jsonb_build_object('ok', false,
+                              'reason', 'profitability_code_invalid');
+  end if;
 
   -- The lines as stored, cost included. This is the agent's own customer's
   -- order, which is precisely what the owner approved it seeing.
-  return coalesce(v_order.items, '[]'::jsonb);
+  return jsonb_build_object('ok', true,
+                            'items', coalesce(v_order.items, '[]'::jsonb));
 end
 $items$;
 
@@ -128,7 +147,8 @@ grant execute on function public.sales_agent_order_items_with_cost(uuid, text)
   to authenticated;
 
 comment on function public.sales_agent_order_items_with_cost(uuid, text) is
-  'One order''s lines WITH cost, for the agent the order''s customer is '
+  'An {ok, items} envelope: one order''s lines WITH cost, for the agent the '
+  'order''s customer is '
   'assigned to. Scope is checked here, not in the browser. Used by the '
   'profitability popup so the agent sees the same figures the owner does for '
   'the same order; every other document type and customer stays withheld. '

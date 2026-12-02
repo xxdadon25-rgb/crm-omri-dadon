@@ -3,44 +3,66 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { Save, Link2, ShieldCheck, Globe, Key } from "lucide-react";
 import { toast } from "sonner";
+import { getAccountingCredentials, setAccountingCredentials }
+  from "@/lib/accountingCredentials";
 
 export default function ApiSettings() {
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ api_url: "", api_key: "", api_secret: "", api_company_id: "" });
 
-  const { data: settings = [] } = useQuery({
-    queryKey: ["settings"],
-    queryFn: () => base44.entities.BusinessSettings.list(),
+  // THE KEY AND THE SECRET ARE NEVER SENT TO THIS SCREEN. They used to sit in
+  // business_settings, which anon can select; they now live in a schema the
+  // API does not serve, and this asks only whether they are configured.
+  const { data: credentials } = useQuery({
+    queryKey: ["accounting-credentials"],
+    queryFn: getAccountingCredentials,
   });
 
   useEffect(() => {
-    if (settings[0]) {
-      setForm({
-        api_url: settings[0].api_url || "",
-        api_key: settings[0].api_key || "",
-        api_secret: settings[0].api_secret || "",
-        api_company_id: settings[0].api_company_id || "",
-      });
-    }
-  }, [settings]);
+    if (!credentials) return;
+    // The URL and company id come back in full; the two secrets come back as
+    // a yes or a no, so their fields start empty and mean "leave unchanged".
+    setForm({
+      api_url: credentials.api_url || "",
+      api_key: "",
+      api_secret: "",
+      api_company_id: credentials.api_company_id || "",
+    });
+  }, [credentials]);
 
   const handleSave = async () => {
     setSaving(true);
-    if (settings[0]) {
-      await base44.entities.BusinessSettings.update(settings[0].id, form);
-    } else {
-      await base44.entities.BusinessSettings.create({ business_name: "עסק", ...form });
+    try {
+      // An untouched secret field is omitted, not saved as an empty string,
+      // so saving the URL cannot wipe a key the owner was never shown.
+      await setAccountingCredentials({
+        api_url: form.api_url,
+        api_company_id: form.api_company_id,
+        ...(form.api_key ? { api_key: form.api_key } : {}),
+        ...(form.api_secret ? { api_secret: form.api_secret } : {}),
+      });
+      queryClient.invalidateQueries({ queryKey: ["accounting-credentials"] });
+      toast.success("הגדרות API נשמרו");
+    } catch (err) {
+      toast.error(err?.message || "שמירת הגדרות ה‑API נכשלה");
+    } finally {
+      setSaving(false);
     }
-    queryClient.invalidateQueries({ queryKey: ["settings"] });
-    toast.success("הגדרות API נשמרו");
-    setSaving(false);
   };
 
   const fields = [
     { key: "api_url", label: "API URL", placeholder: "https://api.example.com/invoices", icon: Globe, type: "text" },
-    { key: "api_key", label: "API Key", placeholder: "your-api-key", icon: Key, type: "password" },
-    { key: "api_secret", label: "Secret Key", placeholder: "your-secret-key", icon: ShieldCheck, type: "password" },
+    { key: "api_key", label: "API Key",
+      placeholder: credentials?.api_key_set
+        ? `מוגדר (••••${credentials.api_key_hint}) — השאר ריק כדי לא לשנות`
+        : "your-api-key",
+      icon: Key, type: "password" },
+    { key: "api_secret", label: "Secret Key",
+      placeholder: credentials?.api_secret_set
+        ? `מוגדר (••••${credentials.api_secret_hint}) — השאר ריק כדי לא לשנות`
+        : "your-secret-key",
+      icon: ShieldCheck, type: "password" },
     { key: "api_company_id", label: "Company ID", placeholder: "12345", icon: Link2, type: "text" },
   ];
 

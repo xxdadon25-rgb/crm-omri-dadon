@@ -54,10 +54,15 @@ export async function verifyProfitabilityCode(code) {
  * @throws {Error} with a Hebrew message naming what was refused
  */
 export async function setProfitabilityCode(currentCode, newCode) {
-  const { error } = await supabase.rpc("set_profitability_access_code",
+  const { data, error } = await supabase.rpc("set_profitability_access_code",
     { p_current_code: currentCode ?? "", p_new_code: newCode ?? "" });
-  if (!error) return;
-  const message = error.message || "";
+  if (!error && data?.ok === true) return;
+  // A WRONG CURRENT CODE COMES BACK AS A VALUE, NOT AN ERROR. Changing the
+  // code takes the current one, so it is another way to guess it, and it
+  // shares the one lockout counter — which is why the function records the
+  // failure and returns rather than raising: an exception would roll the
+  // record back with the transaction.
+  const message = error?.message || data?.reason || "";
   if (message.includes("profitability_code_invalid")) {
     throw new Error("הקוד הנוכחי שגוי");
   }
@@ -69,6 +74,9 @@ export async function setProfitabilityCode(currentCode, newCode) {
   }
   if (message.includes("code_not_initialised")) {
     throw new Error("קוד הגישה אינו מוגדר במערכת. פנה למנהל.");
+  }
+  if (message.includes("too_many_attempts")) {
+    throw new Error("יותר מדי ניסיונות שגויים. נסה שוב בעוד 15 דקות.");
   }
   throw new Error("שמירת הקוד נכשלה");
 }

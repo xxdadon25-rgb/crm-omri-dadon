@@ -22,8 +22,12 @@ test("the scope is decided in the database, from the assignment", () => {
   assert.match(sql, /raise exception 'agent_not_active'/);
   assert.match(sql, /o\.user_id = v_owner/);
   assert.match(sql, /sales_agent_customer_assignments ca[\s\S]{0,200}ca\.agent_auth_id = v_caller/);
-  assert.equal((sql.match(/raise exception 'order_not_in_agent_scope'/g) || []).length, 2,
-    "an unassigned customer's order, or another owner's, is not refused");
+  // Both refusals are RETURNS, not raises: a raise would roll back the
+  // failed-attempt record the lockout counts. Two of them — another owner's
+  // order, and an unassigned customer's.
+  assert.equal(
+    (sql.match(/return jsonb_build_object\('ok', false, 'reason', 'order_not_in_agent_scope'\)/g) || []).length,
+    2, "an unassigned customer's order, or another owner's, is not refused");
   // The order's `agent` text column is a label, not a permission.
   assert.ok(!/o\.agent\s*=/.test(sql), "scope leans on the order's agent name");
   // Executable by a signed-in caller only, and the grant is narrowed first.
@@ -31,7 +35,8 @@ test("the scope is decided in the database, from the assignment", () => {
   assert.match(sql, /grant execute on function public\.sales_agent_order_items_with_cost\(uuid, text\)\s*\n\s*to authenticated;/);
   // One order at a time: no listing, no catalogue, no other document type.
   assert.match(sql, /returns jsonb/);
-  assert.match(sql, /coalesce\(v_order\.items, '\[\]'::jsonb\)/);
+  assert.match(sql,
+    /return jsonb_build_object\('ok', true,\s*\n\s*'items', coalesce\(v_order\.items, '\[\]'::jsonb\)\)/);
 });
 
 test("the order view asks that reader, and fails closed", () => {
@@ -40,7 +45,9 @@ test("the order view asks that reader, and fails closed", () => {
   // Out of scope, a wrong code, or the reader not deployed: no items, and no
   // claim of scope.
   assert.match(modal,
-    /if \(error \|\| !Array\.isArray\(data\)\) \{\s*\n\s*setEnrichedItems\(\[\]\);\s*\n\s*setAgentScopeVerified\(false\);\s*\n\s*return false;/);
+    /const denied = error \|\| !data \|\| data\.ok !== true \|\| !Array\.isArray\(data\.items\);/);
+  assert.match(modal,
+    /if \(denied\) \{\s*\n\s*setEnrichedItems\(\[\]\);\s*\n\s*setAgentScopeVerified\(false\);/);
   assert.match(modal, /setAgentScopeVerified\(true\);/);
   // The owner's enrichment path is untouched: still the direct products read.
   assert.match(modal, /from\("products"\)\s*\n\s*\.select\("id, buy_price"\)/);
@@ -126,8 +133,11 @@ test("the access code is verified by the server, not only in the dialog", () => 
     /drop function if exists public\.sales_agent_order_items_with_cost\(uuid\);/);
   // Answered by the private store, because the column it used to be compared
   // against is readable by anon.
+  // A denial is a RETURN, not a raise: raising would roll back the
+  // failed-attempt record the lockout counts.
+  assert.match(sql, /if not public\.verify_profitability_access_code\(p_access_code\) then/);
   assert.match(sql,
-    /if not public\.verify_profitability_access_code\(p_access_code\)\s*\n\s*then raise exception 'profitability_code_invalid'/);
+    /return jsonb_build_object\('ok', false,\s*\n\s*'reason', 'profitability_code_invalid'\)/);
   // The check comes BEFORE the lines are returned.
   assert.ok(sql.indexOf("profitability_code_invalid")
           < sql.indexOf("coalesce(v_order.items"));
@@ -173,7 +183,7 @@ test("a late answer cannot verify the order that is on screen now", () => {
   assert.ok(fn.indexOf("token !== profitabilityToken.current")
           < fn.indexOf("setAgentScopeVerified(true)"),
     "a stale answer can still mark the order verified");
-  assert.ok(fn.indexOf("token !== profitabilityToken.current") < fn.indexOf("setEnrichedItems(data)"),
+  assert.ok(fn.indexOf("token !== profitabilityToken.current") < fn.indexOf("setEnrichedItems(data.items)"),
     "a stale answer can still display another order's lines");
 
   // Switching orders and closing the popup both move the token and clear what
