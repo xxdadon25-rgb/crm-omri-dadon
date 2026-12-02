@@ -228,6 +228,22 @@ export default function Orders() {
     !search || o.customer_name?.includes(search) || String(o.order_number)?.includes(search)
   ), [orders, search]);
 
+  // Pending agent orders have attribution rows with a RESTRICT foreign key.
+  // Ordinary owner orders retain their existing delete flow. If that FK is
+  // present, the manager-only RPC removes the attribution and order together,
+  // after proving there are no invoice, stock or commission effects.
+  const deleteOrderSafely = async (id) => {
+    try {
+      await base44.entities.Order.delete(id);
+    } catch (err) {
+      if (!String(err?.message || "").includes("sales_agent_order_attributions_order_id_fkey")) throw err;
+      const { data, error } = await supabase.rpc("manager_delete_unsupplied_agent_order",
+        { p_order_id: id });
+      if (error) throw error;
+      if (data !== true) throw new Error("מחיקת הזמנת הסוכן לא הושלמה");
+    }
+  };
+
   const handleDelete = async () => {
     const idToDelete = deleteId;
     setDeleteId(null);
@@ -237,7 +253,7 @@ export default function Orders() {
     setPendingDeletedOrderIds(deletedOrderIds);
     queryClient.setQueryData(["orders"], (old = []) => old.filter(o => o.id !== idToDelete));
     try {
-      await base44.entities.Order.delete(idToDelete);
+      await deleteOrderSafely(idToDelete);
       toast.success("הזמנה נמחקה");
     } catch (err) {
       deletedOrderIds.delete(idToDelete);
@@ -258,8 +274,16 @@ export default function Orders() {
     queryClient.setQueryData(["orders"], (old = []) => old.filter(o => !deletedOrderIds.has(o.id)));
     setSelected(new Set());
     setBulkDeleteOpen(false);
-    await Promise.allSettled(ids.map(id => base44.entities.Order.delete(id)));
-    toast.success(`${ids.length} הזמנות נמחקו בהצלחה`);
+    const results = await Promise.allSettled(ids.map(id => deleteOrderSafely(id)));
+    const failed = results.flatMap((result, index) =>
+      result.status === "rejected" ? [ids[index]] : []);
+    failed.forEach(id => deletedOrderIds.delete(id));
+    const remaining = getPendingDeletedOrderIds();
+    failed.forEach(id => remaining.delete(id));
+    setPendingDeletedOrderIds(remaining);
+    const deleted = ids.length - failed.length;
+    if (deleted > 0) toast.success(deleted + " הזמנות נמחקו בהצלחה");
+    if (failed.length > 0) toast.error(failed.length + " הזמנות לא נמחקו. בדוק חשבוניות, אספקה או שיוך סוכן.");
     queryClient.invalidateQueries({ queryKey: ["orders"] });
     setDeleting(false);
   };
