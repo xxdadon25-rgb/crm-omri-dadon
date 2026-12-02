@@ -3,7 +3,8 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as SonnerToaster } from "sonner";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClientInstance } from "@/lib/query-client";
-import { BrowserRouter as Router, Route, Routes, Navigate, Outlet } from "react-router-dom";
+import { BrowserRouter as Router, Route, Routes, Navigate, Outlet, useLocation } from "react-router-dom";
+import AppErrorBoundary from "@/components/AppErrorBoundary";
 import PageNotFound from "./lib/PageNotFound";
 import { AuthProvider, useAuth } from "@/lib/AuthContext";
 import UserNotRegisteredError from "@/components/UserNotRegisteredError";
@@ -99,11 +100,16 @@ const routeFallback = (
 //
 // A pathless route affects nothing about matching, so every path, nesting
 // level and guard below is unchanged.
-const SuspendedOutlet = () => (
-  <Suspense fallback={routeFallback}>
-    <Outlet />
-  </Suspense>
-);
+const SuspendedOutlet = () => {
+  const location = useLocation();
+  return (
+    <AppErrorBoundary key={location.pathname}>
+      <Suspense fallback={routeFallback}>
+        <Outlet />
+      </Suspense>
+    </AppErrorBoundary>
+  );
+};
 
 const AuthenticatedApp = () => {
   const { isLoadingAuth, isLoadingPublicSettings, authError, navigateToLogin } = useAuth();
