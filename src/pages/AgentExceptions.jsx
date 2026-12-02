@@ -44,8 +44,8 @@ async function loadPendingExceptions() {
 }
 
 /** Manager-only exception inbox. Server verifies manager business and makes
- * approval an atomic, single-winner decision. A decision does not create an
- * order or deduct stock. The UI is never an authorization boundary. */
+ * approval an atomic, single-winner decision. Approved requests create one
+ * pending order in the SAME transaction, without touching inventory. */
 export default function AgentExceptions() {
   const { crmRole } = useAuth();
   const queryClient = useQueryClient();
@@ -84,7 +84,7 @@ export default function AgentExceptions() {
       if (accepted !== true) {
         toast.error("הבקשה כבר טופלה או שאין הרשאה לקבל החלטה");
       } else {
-        toast.success(decision === "approved" ? "החריגה אושרה" : "החריגה נדחתה");
+        toast.success(decision === "approved" ? "החריגה אושרה וההזמנה נוצרה. היא מופיעה אצל הסוכן והמנהל." : "החריגה נדחתה");
       }
       await queryClient.invalidateQueries({ queryKey: ["sales-agent-margin-exceptions"] });
       // The sidebar's red count is the same fact seen from elsewhere: a
@@ -93,6 +93,9 @@ export default function AgentExceptions() {
       // runs whether the decision was accepted or refused — the refusal means
       // someone else already decided, which also changes the count.
       await queryClient.invalidateQueries({ queryKey: ["agent-exceptions-pending-count"] });
+      if (decision === "approved" && accepted === true) {
+        await queryClient.invalidateQueries({ queryKey: ["orders"] });
+      }
     } catch (err) {
       console.error("Sales agent exception decision failed",err);
       toast.error("לא ניתן לעדכן את הבקשה. לא בוצע שינוי.");
@@ -112,8 +115,7 @@ export default function AgentExceptions() {
       <header>
         <h1 className="text-2xl font-bold text-slate-900">בקשות חריגה של סוכנים</h1>
         <p className="mt-1 text-sm text-slate-600">
-          בכל בקשה בוחרים עומרי או בן. אישור אינו יוצר הזמנה ואינו מפחית מלאי;
-          ההזמנה תחויב בבדיקה חוזרת לפני ביצוע.
+          בכל בקשה בוחרים עומרי או בן. אישור יוצר הזמנה אחת בסטטוס ״ממתין לאישור״ אצל הסוכן והמנהל. אין הפחתת מלאי עד סימון אספקה.
         </p>
       </header>
       {isLoading && <p>טוען בקשות...</p>}
