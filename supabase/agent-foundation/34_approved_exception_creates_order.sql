@@ -233,3 +233,39 @@ revoke all on function public.sales_agent_decide_exception(uuid,text,text)
 grant execute on function public.sales_agent_decide_exception(uuid,text,text)
  to authenticated;
 commit;
+
+-- ROLLBACK (run only if necessary; restores the pre-34 behaviour).
+-- This does not delete orders already created by a successful approval.
+--
+-- begin;
+-- create or replace function public.sales_agent_decide_exception(
+--   p_exception_id uuid, p_decision text, p_approver_label text
+-- ) returns boolean
+-- language plpgsql security definer
+-- set search_path = ''
+-- as $old$
+-- declare
+--   v_manager uuid := auth.uid();
+--   v_updated uuid;
+-- begin
+--   if v_manager is null then raise exception 'not_authenticated'; end if;
+--   if p_exception_id is null or p_decision not in ('approved','rejected')
+--     or p_approver_label not in ('עומרי','בן') then
+--     raise exception 'invalid_exception_decision';
+--   end if;
+--   update public.sales_agent_margin_exceptions e
+--   set status=p_decision,approved_by_label=p_approver_label,
+--       decided_by=v_manager,decided_at=transaction_timestamp()
+--   from public.sales_agent_profiles p
+--   where e.id=p_exception_id and e.status='pending'
+--     and p.auth_user_id=e.agent_auth_id
+--     and exists (
+--       select 1 from public.sales_agent_managers m
+--       where m.auth_user_id=v_manager
+--         and m.owner_auth_id=p.owner_auth_id
+--     )
+--   returning e.id into v_updated;
+--   return v_updated is not null;
+-- end
+-- $old$;
+-- commit;
