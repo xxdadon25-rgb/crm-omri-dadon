@@ -1,4 +1,5 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { verifyProfitabilityCode } from "@/lib/profitabilityAccess";
 import { useAuth } from "@/lib/AuthContext";
 import { agentUiCaps } from "@/lib/agentPermissions";
 import { Button } from "@/components/ui/button";
@@ -387,7 +388,10 @@ export default function LedgerInvoicePreview({ invoice, onClose, businessSetting
         <ProfitabilityAccessDialog
           open={accessCodeOpen}
           onOpenChange={setAccessCodeOpen}
-          correctCode={businessSettings?.profitability_access_code || "1234"}
+          // THE CODE IS CHECKED BY THE SERVER. The column it used to be
+          // compared against is readable by anon, so the comparison was
+          // never a gate; the store that answers now holds only a hash.
+          validate={verifyProfitabilityCode}
           onSuccess={() => { setAccessCodeOpen(false); setProfitabilityModalOpen(true); }}
         />
         <ProfitabilityModal

@@ -1,4 +1,5 @@
 import PartialCreditDialog from "@/components/invoices/PartialCreditDialog";
+import { verifyProfitabilityCode } from "@/lib/profitabilityAccess";
 import CreditNoteReconcileDialog, { unsettledCreditNotes, creditNotesNeedingDate } from "@/components/invoices/CreditNoteReconcileDialog";
 import { invoicePosition, CREDIT_STATE, canDeleteInvoice } from "@/lib/invoiceBalance";
 import { useState, useMemo, useEffect } from "react";
@@ -665,7 +666,10 @@ export default function Invoices() {
           <ProfitabilityAccessDialog
             open={accessCodeOpen}
             onOpenChange={setAccessCodeOpen}
-            correctCode={settings[0]?.profitability_access_code || "1234"}
+            // THE CODE IS CHECKED BY THE SERVER. The column it used to be
+          // compared against is readable by anon, so the comparison was
+          // never a gate; the store that answers now holds only a hash.
+          validate={verifyProfitabilityCode}
             onSuccess={() => { setAccessCodeOpen(false); setProfitabilityModalOpen(true); }}
           />
           <ProfitabilityModal

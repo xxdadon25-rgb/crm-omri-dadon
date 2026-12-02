@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { verifyProfitabilityCode } from "@/lib/profitabilityAccess";
 import { formatWhatsAppMessage } from "@/utils/formatWhatsAppMessage";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
@@ -495,7 +496,10 @@ export default function QuoteEditor() {
         <ProfitabilityAccessDialog
           open={accessCodeOpen}
           onOpenChange={setAccessCodeOpen}
-          correctCode={businessSettings?.profitability_access_code || "1234"}
+          // THE CODE IS CHECKED BY THE SERVER. The column it used to be
+          // compared against is readable by anon, so the comparison was
+          // never a gate; the store that answers now holds only a hash.
+          validate={verifyProfitabilityCode}
           onSuccess={handleAccessCodeSuccess}
         />
 

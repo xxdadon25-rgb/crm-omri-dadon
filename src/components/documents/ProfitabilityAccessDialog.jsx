@@ -5,13 +5,44 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Lock } from "lucide-react";
 
-export default function ProfitabilityAccessDialog({ open, onOpenChange, correctCode, onSuccess }) {
+/**
+ * `validate` — OPTIONAL, AND IT IS THE SERVER.
+ *
+ * Without it the dialog compares against `correctCode` in the browser, which
+ * is what every owner screen does and is left exactly as it was: the owner
+ * reads its own figures either way, so the comparison only chooses a dialog.
+ *
+ * With it, the code is sent to a server function that holds the real one and
+ * answers yes or no — used where the code is the ONLY thing withholding a
+ * figure, as it is for an agent, and a comparison the caller performs itself
+ * would be no gate at all.
+ */
+export default function ProfitabilityAccessDialog({ open, onOpenChange, correctCode, onSuccess, validate = null }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
+  const [checking, setChecking] = useState(false);
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (validate) {
+      setChecking(true);
+      try {
+        const ok = await validate(code);
+        if (!ok) { setError("קוד שגוי"); setCode(""); return; }
+        onSuccess(code);
+        setCode("");
+        setError("");
+      } catch (err) {
+        // Throttled, or no code configured: say which, rather than letting it
+        // read as another wrong guess.
+        setError(err?.message || "קוד שגוי");
+        setCode("");
+      } finally {
+        setChecking(false);
+      }
+      return;
+    }
     if (code === correctCode) {
-      onSuccess();
+      onSuccess(code);
       setCode("");
       setError("");
     } else {
@@ -48,7 +79,7 @@ export default function ProfitabilityAccessDialog({ open, onOpenChange, correctC
                 setCode(e.target.value);
                 setError("");
               }}
-              onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+              onKeyDown={(e) => e.key === "Enter" && !checking && handleSubmit()}
               autoFocus
             />
             {error && <p className="text-sm text-destructive">{error}</p>}
@@ -58,8 +89,8 @@ export default function ProfitabilityAccessDialog({ open, onOpenChange, correctC
           <Button variant="outline" onClick={() => handleOpenChange(false)}>
             ביטול
           </Button>
-          <Button onClick={handleSubmit}>
-            כניסה
+          <Button onClick={handleSubmit} disabled={checking}>
+            {checking ? "בודק..." : "כניסה"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,8 @@ import DocumentTotals from "@/components/documents/DocumentTotals";
 import ProfitabilityAccessDialog from "@/components/documents/ProfitabilityAccessDialog";
 import ProfitabilityModal from "@/components/documents/ProfitabilityModal";
 import { documentProfit } from "@/lib/documentProfit";
+import { useAuth } from "@/lib/AuthContext";
+import { verifyProfitabilityCode } from "@/lib/profitabilityAccess";
 
 // const statusColors = {
 //   "טיוטה": "bg-gray-100 text-gray-700",
@@ -35,7 +37,76 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
   // Older documents can carry items with no buy_price. Where the item still
   // knows its product, the cost is read from the catalog and merged into a COPY
   // — order.items is never mutated.
+  // AN AGENT'S COPY OF ITS OWN ORDER HAS NO COST IN IT.
+  //
+  // The cost shield strips buy_price, buy_level and the packaging purchase
+  // level out of every line an agent reads, and the agent catalogue carries a
+  // product's cost but not its purchase level — so neither source can cost a
+  // line. The owner has approved an agent seeing the profitability of its own
+  // customers' orders, and the server decides which those are: the reader
+  // checks the assignment AND the owner's access code, and refuses anything
+  // else outright.
+  //
+  // What comes back is fed to the SAME documentProfit as the owner's, so the
+  // agent sees the owner's figures for that order, not a second calculation.
+  //
+  // It is fetched when the code is entered, not when the dialog opens: the
+  // code is what authorises it, so there is nothing to ask for before it.
+  const { crmRole } = useAuth();
+  const isAgent = crmRole === "agent";
+  const [agentScopeVerified, setAgentScopeVerified] = useState(false);
+
+  // WHICH REQUEST THE ANSWER BELONGS TO.
+  //
+  // Switching orders, or closing the popup, leaves a request in flight. Its
+  // answer would otherwise arrive and mark the CURRENT order verified with the
+  // PREVIOUS order's lines — the agent would be looking at another document's
+  // profit under this document's number. Every fetch takes the token that was
+  // current when it started, and a stale answer is dropped unread.
+  const profitabilityToken = useRef(0);
+  const dropAgentProfitability = () => {
+    profitabilityToken.current += 1;
+    setAgentScopeVerified(false);
+    setEnrichedItems([]);
+  };
+
+  // The code, checked by the server that holds it, and the lines in the same
+  // call — a yes IS the payload, so there is no window where one is true and
+  // the other is not.
+  const fetchAgentProfitability = async (accessCode) => {
+    const token = (profitabilityToken.current += 1);
+    const { data, error } = await supabase.rpc(
+      "sales_agent_order_items_with_cost",
+      { p_order_id: order.id, p_access_code: accessCode });
+    // Another order was selected, or the popup was closed, while this was out.
+    if (token !== profitabilityToken.current) return false;
+
+    // A REFUSAL ARRIVES AS A VALUE, NOT AN ERROR.
+    //
+    // The reader cannot raise on a wrong code: raising would roll back the
+    // failed-attempt record that the lockout counts, so it answers
+    // {ok: false, reason} instead. Anything that is not an explicit ok with an
+    // array of lines is a refusal — a wrong code, an order out of this agent's
+    // scope, or a reader that is not deployed yet — and nothing is shown.
+    const denied = error || !data || data.ok !== true || !Array.isArray(data.items);
+    if (denied) {
+      setEnrichedItems([]);
+      setAgentScopeVerified(false);
+      // Being locked out is not another wrong guess, and the dialog says so.
+      if ((error?.message || "").includes("too_many_attempts")) {
+        throw new Error("יותר מדי ניסיונות שגויים. נסה שוב בעוד 15 דקות.");
+      }
+      return false;
+    }
+    setEnrichedItems(data.items);
+    setAgentScopeVerified(true);
+    return true;
+  };
+
+  // An agent's lines are never enriched from the catalogue: the reader above
+  // is the only source, and it answers only with a code.
   useEffect(() => {
+    if (isAgent) { dropAgentProfitability(); return; }
     if (!order?.id) { setEnrichedItems([]); return; }
     const enrichItems = async () => {
       const items = order.items || [];
@@ -57,7 +128,7 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
       }));
     };
     enrichItems();
-  }, [order?.id, order?.items]);
+  }, [order?.id, order?.items, isAgent]);
 
   // Identical formulas to Invoices.jsx — margin is over COST, not revenue.
   // ONE shared calculation for every document popup: the cost is normalised
@@ -256,12 +327,28 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
         <ProfitabilityAccessDialog
           open={accessCodeOpen}
           onOpenChange={setAccessCodeOpen}
-          correctCode={businessSettings?.profitability_access_code || "1234"}
+          // THE CODE IS CHECKED BY THE SERVER, FOR BOTH.
+          //
+          // business_settings.profitability_access_code is readable by anon, so
+          // comparing against it was never a gate — and 32 empties it, which
+          // would have left every screen falling back to "1234".
+          //
+          // An agent's code goes to the reader that returns the lines in the
+          // same answer, so there is no window where the code is accepted but
+          // the payload is not. The owner's goes to the verifier, which is the
+          // same store, and the owner's own enrichment path is untouched.
+          validate={isAgent ? fetchAgentProfitability : verifyProfitabilityCode}
           onSuccess={() => { setAccessCodeOpen(false); setProfitabilityModalOpen(true); }}
         />
         <ProfitabilityModal
           open={profitabilityModalOpen}
-          onOpenChange={setProfitabilityModalOpen}
+          onOpenChange={(v) => {
+            setProfitabilityModalOpen(v);
+            // Closing it discards the agent's figures and invalidates anything
+            // still in flight, so reopening asks for the code again.
+            if (!v && isAgent) dropAgentProfitability();
+          }}
+          agentScopeVerified={agentScopeVerified}
           totalCostNet={profit.totalCostNet}
           totalSalesNet={profit.totalSalesNet}
           totalProfit={profit.totalProfit}

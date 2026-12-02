@@ -97,6 +97,32 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
   });
   const pendingCount = crmRole === "manager" ? pendingPortalOrders.length : 0;
 
+  // PENDING MARGIN EXCEPTIONS, FOR THE MANAGER ONLY.
+  //
+  // An agent's under-40% order waits for a decision and moves no stock until
+  // it gets one, so the wait is the whole cost of not noticing. `head: true`
+  // with an exact count returns the number without the rows — the snapshots
+  // those rows carry are the manager's, and there is no reason to fetch them
+  // for a badge.
+  //
+  // Agents never see this: 29_agent_exception_shield made the read policy
+  // manager-only, so the query is not even issued for them, and it would
+  // return nothing if it were.
+  const { data: pendingExceptions = 0 } = useQuery({
+    queryKey: ["agent-exceptions-pending-count"],
+    queryFn: async () => {
+      const { count, error } = await supabase
+        .from("sales_agent_margin_exceptions")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending");
+      if (error) return 0;
+      return count ?? 0;
+    },
+    enabled: crmRole === "manager" && AGENT_FEATURES_ENABLED,
+    refetchInterval: 60_000,
+  });
+  const pendingExceptionCount = crmRole === "manager" ? pendingExceptions : 0;
+
   const displayName = user?.full_name || user?.email?.split("@")[0] || "משתמש";
   const initials = displayName.charAt(0).toUpperCase();
 
@@ -232,6 +258,16 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
                         }}
                       />
                       {!collapsed && <span style={{ flex: 1 }}>{item.label}</span>}
+                      {item.path === "/agent-exceptions" && pendingExceptionCount > 0 && (
+                        <span style={{
+                          background: "#dc2626", color: "#FFFFFF", borderRadius: 99,
+                          minWidth: 18, height: 18, display: "inline-flex", alignItems: "center",
+                          justifyContent: "center", fontSize: 11, fontWeight: 700, padding: "0 5px",
+                          flexShrink: 0,
+                        }}>
+                          {pendingExceptionCount}
+                        </span>
+                      )}
                       {item.path === "/portal-access" && pendingCount > 0 && (
                         <span style={{
                           background: "#dc2626", color: "#FFFFFF", borderRadius: 99,

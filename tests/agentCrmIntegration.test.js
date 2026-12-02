@@ -132,7 +132,9 @@ test("the approved UI caps are applied where the CRM offers an action", () => {
   // The margin surface: one modal, used by invoices, the quote editor, the
   // order view and the ledger preview, so refusing it there covers all four.
   const modal = read("src/components/documents/ProfitabilityModal.jsx");
-  assert.match(modal, /canSeeMargin\) return null/);
+  // The agent is refused unless the caller proves the server agreed this one
+  // order is the agent's — see tests/agentProfitabilityScope.test.js.
+  assert.match(modal, /canSeeMargin && !agentScopeVerified\) return null/);
 
   // Inventory is read-only, and its import/export and profit toggle are gone.
   const inv = read("src/pages/Inventory.jsx");
