@@ -255,33 +255,87 @@ commit;
 -- ===========================================================================
 -- ROLLBACK
 -- ===========================================================================
+-- THE ORDER MATTERS, AND THE OBVIOUS ORDER IS WRONG.
+--
+-- The trigger this migration installs nulls all four columns BEFORE every
+-- insert and update. So an UPDATE that copies the stored values back into
+-- business_settings while that trigger is live is silently nulled: the
+-- statement succeeds, reports rows updated, and changes nothing. The trigger
+-- has to come off first, and go back on afterwards — and all of it in ONE
+-- transaction, or a failure halfway leaves the table with no trigger at all
+-- and a window in which a client can write a credential into a publicly
+-- readable column.
+--
+-- DDL is transactional in PostgreSQL, so dropping and recreating the trigger
+-- inside the transaction is safe: the lock taken on business_settings holds
+-- until commit, no concurrent writer sees the table without its trigger, and
+-- a rollback puts the original trigger back untouched.
+--
+-- RUN AS A WHOLE. Copy from `begin;` to `commit;`.
+--
 --   begin;
---   -- put the values back where they were (re-exposing them to anon)
+--
+--   -- 1. THE TRIGGER COMES OFF FIRST, or step 2 writes nothing. The function
+--   --    is left in place: step 3 replaces its body, and dropping it here
+--   --    would fail anyway while the trigger still depends on it.
+--   drop trigger if exists business_settings_retire_access_code
+--     on public.business_settings;
+--
+--   -- 2. The values go back where they were. This RE-EXPOSES them to anon,
+--   --    which is what a rollback of this migration means.
 --   update public.business_settings bs
---      set api_url = c.api_url, api_key = c.api_key,
---          api_secret = c.api_secret, api_company_id = c.api_company_id
+--      set api_url = c.api_url,
+--          api_key = c.api_key,
+--          api_secret = c.api_secret,
+--          api_company_id = c.api_company_id
 --     from app_private.business_accounting_credentials c
 --    where c.user_id = bs.user_id;
---   -- the trigger would null them again on the next write, so restore 32's
---   -- version of it, which retires only the profitability code
+--
+--   -- 3. 32's function, restored exactly: it retires the profitability code
+--   --    and nothing else, so the four columns stay writable.
 --   create or replace function public.business_settings_retire_access_code()
---   returns trigger language plpgsql set search_path = '' as $r$
---   begin new.profitability_access_code := null; return new; end $r$;
+--   returns trigger
+--   language plpgsql
+--   set search_path = ''
+--   as $retire$
+--   begin
+--     new.profitability_access_code := null;
+--     return new;
+--   end
+--   $retire$;
+--
+--   -- 4. And back on, under the same name, so the profitability code is
+--   --    still kept out of the public table from here on.
+--   create trigger business_settings_retire_access_code
+--     before insert or update on public.business_settings
+--     for each row execute function public.business_settings_retire_access_code();
+--
+--   -- 5. Only this migration's own objects go. The profitability credential
+--   --    store from 32 — app_private itself, business_private_settings,
+--   --    profitability_code_attempts, the throttle helpers and the two
+--   --    profitability RPCs — is NOT touched: 32 stands on its own, and
+--   --    dropping the schema would take it with this.
 --   drop function if exists public.get_accounting_credentials_masked();
 --   drop function if exists
 --     public.set_accounting_credentials(text, text, text, text);
 --   drop table if exists app_private.business_accounting_credentials;
+--
 --   commit;
 --
--- NOTE: the UPDATE above must run BEFORE the trigger function is replaced
--- only if the trigger is dropped first; as written the update fires the
--- current trigger and is nulled. Either drop the trigger for the duration:
---   drop trigger business_settings_retire_access_code on public.business_settings;
---   <the update>
---   <recreate 32's trigger and function>
--- or accept that a rollback leaves the columns empty and re-enter the values
--- through the settings screen, which is the simpler path and the one to take
--- unless a value exists that nobody has a copy of.
+-- VERIFY, after committing:
+--   select api_url, api_company_id,
+--          api_key is not null as has_key, api_secret is not null as has_secret
+--     from public.business_settings;                 -- the values are back
+--   select tgname from pg_trigger t join pg_class c on c.oid = t.tgrelid
+--    where c.relname = 'business_settings' and not t.tgisinternal;
+--                                                    -- one trigger, restored
+--   select to_regclass('app_private.business_private_settings');
+--                                                    -- 32 is still there
+--
+-- THE SIMPLER PATH. If no api_key or api_secret is in use — and at the time of
+-- writing both are empty in production — skip step 2 entirely and re-enter the
+-- values through the API settings screen. Step 2 is only worth its risk when a
+-- value exists that nobody has another copy of.
 --
 -- The frontend must roll back with this: a screen calling
 -- get_accounting_credentials_masked would show nothing configured once the

@@ -127,7 +127,81 @@ test("rotation is planned and explicitly not performed", () => {
 
 test("the migration has a rollback, and says what it costs", () => {
   assert.match(sql, /^-- ROLLBACK$/m);
-  assert.match(sql, /re-exposing them to anon/);
+  assert.match(sql, /RE-EXPOSES them to anon/);
   assert.match(sql, /The frontend must roll back with this/);
   assert.match(sql, /Requires 32 \(for the app_private schema\)\. Apply 32 first\./);
+});
+
+test("the rollback is executable: the trigger comes off before the restore", () => {
+  // THE BUG THIS PINS. The trigger nulls all four columns before every write,
+  // so an UPDATE that copies the stored values back while it is live succeeds,
+  // reports rows updated, and changes nothing.
+  const rollback = sql.slice(sql.indexOf("-- ROLLBACK"));
+  const step = (needle) => {
+    const at = rollback.indexOf(needle);
+    assert.ok(at > 0, `the rollback never does: ${needle}`);
+    return at;
+  };
+
+  const dropTrigger = step("drop trigger if exists business_settings_retire_access_code");
+  const restore = step("set api_url = c.api_url");
+  const restoreFn = step("create or replace function public.business_settings_retire_access_code()");
+  const recreate = step("create trigger business_settings_retire_access_code");
+  const dropTable = step("drop table if exists app_private.business_accounting_credentials");
+
+  // 1 → 2 → 3 → 4 → 5, in that order.
+  assert.ok(dropTrigger < restore, "the restore runs while the trigger is live");
+  assert.ok(restore < restoreFn, "32's function is restored before the values are");
+  assert.ok(restoreFn < recreate, "the trigger is recreated before its function exists");
+  assert.ok(recreate < dropTable, "this migration's table is dropped too early");
+
+  // One transaction around all of it. Matched on the statement lines, not on
+  // the prose that also says "copy from begin; to commit;".
+  const begin = rollback.search(/^--\s+begin;$/m);
+  const commit = rollback.search(/^--\s+commit;$/m);
+  assert.ok(begin > 0 && commit > begin, "the rollback is not one transaction");
+  assert.ok(begin < dropTrigger && commit > dropTable,
+    "a step falls outside the transaction");
+  assert.equal((rollback.match(/^--\s+begin;$/gm) || []).length, 1);
+  assert.equal((rollback.match(/^--\s+commit;$/gm) || []).length, 1);
+
+  // The restored function is 32's: the profitability code and nothing else.
+  const restored = rollback.slice(restoreFn, recreate);
+  assert.match(restored, /new\.profitability_access_code := null;/);
+  for (const col of ["api_url", "api_key", "api_secret", "api_company_id"]) {
+    assert.ok(!restored.includes(`new.${col} := null`),
+      `the restored trigger still nulls ${col}`);
+  }
+  assert.match(restored, /set search_path = ''/);
+
+  // The restore copies all four values back from the private store.
+  const update = rollback.slice(restore, restoreFn);
+  for (const col of ["api_url", "api_key", "api_secret", "api_company_id"]) {
+    assert.match(update, new RegExp(`${col} = c\\.${col}`));
+  }
+  assert.match(update, /from app_private\.business_accounting_credentials c/);
+  assert.match(update, /where c\.user_id = bs\.user_id/);
+});
+
+test("the rollback preserves the profitability credential store from 32", () => {
+  const rollback = sql.slice(sql.indexOf("-- ROLLBACK"));
+  // Only this migration's own objects are dropped.
+  const dropped = [...rollback.matchAll(/^--\s+drop (table|function|schema|trigger)[^;]*;/gm)]
+    .map((m) => m[0]);
+  for (const line of dropped) {
+    for (const kept of ["app_private.business_private_settings",
+                        "app_private.profitability_code_attempts",
+                        "profitability_attempts_guard", "profitability_attempt_failed",
+                        "profitability_attempts_clear",
+                        "verify_profitability_access_code",
+                        "set_profitability_access_code",
+                        "schema app_private", "schema if exists app_private"]) {
+      assert.ok(!line.includes(kept),
+        `the rollback drops ${kept}, which belongs to 32`);
+    }
+  }
+  // Said out loud, so nobody adds a schema drop later.
+  assert.match(rollback, /is NOT touched: 32 stands on its own/);
+  // And a check that 32 survived is offered.
+  assert.match(rollback, /select to_regclass\('app_private\.business_private_settings'\)/);
 });
