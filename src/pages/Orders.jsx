@@ -224,6 +224,22 @@ export default function Orders() {
     queryFn: () => base44.entities.Invoice.list("-created_date"),
   });
 
+  // Minimal, server-scoped metadata: the agent's order reader intentionally
+  // withholds most order columns, including the agent label. The separate
+  // reader returns ONLY assigned-customer display metadata and approved
+  // exception details, never costs or profitability amounts.
+  const { data: agentOrderMetadata = {} } = useQuery({
+    queryKey: ["agent-order-display-metadata"],
+    enabled: AGENT_FEATURES_ENABLED && (crmRole === "agent" || crmRole === "manager"),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("sales_agent_order_display_metadata");
+      if (error) throw error;
+      return Object.fromEntries((data ?? []).map(row => [row.order_id, row]));
+    },
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
   const filtered = useMemo(() => orders.filter((o) =>
     !search || o.customer_name?.includes(search) || String(o.order_number)?.includes(search)
   ), [orders, search]);
@@ -744,7 +760,7 @@ export default function Orders() {
                   <td style={{ padding: "14px 20px", fontSize: 13, color: DARK }}>{order.customer_name}</td>
                   <td style={{ padding: "14px 20px", fontSize: 13, color: MUTED, whiteSpace: "nowrap" }}>{formatDate(order.date)}</td>
                   <td style={{ padding: "14px 20px", fontSize: 13, fontWeight: 500, color: DARK, whiteSpace: "nowrap" }}>₪{order.total?.toLocaleString()}</td>
-                  <td style={{ padding: "14px 20px", fontSize: 12, color: MUTED }}>{order.agent || "—"}</td>
+                  <td style={{ padding: "14px 20px", fontSize: 12, color: MUTED }}>{order.agent || agentOrderMetadata[order.id]?.agent_name || "—"}</td>
                   <td style={{ padding: "14px 20px" }}>
                     {/* OLD: <Badge className="bg-teal-100 text-teal-700"> */}
                     {order.fulfilled
@@ -756,6 +772,16 @@ export default function Orders() {
                     <span className={getOrderStatusColor(order.status)} style={{ borderRadius: 99, fontSize: 11, fontWeight: 600, padding: "3px 10px", display: "inline-block" }}>
                       {order.status}
                     </span>
+                    {agentOrderMetadata[order.id]?.exception_approved && (
+                      <span
+                        title={`חריגה מתחת ל־40% אושרה על ידי ${agentOrderMetadata[order.id].approved_by || "מנהל"}`}
+                        style={{ display: "block", width: "fit-content", marginTop: 5,
+                          borderRadius: 99, fontSize: 11, fontWeight: 600,
+                          padding: "3px 10px", background: "#DCFCE7", color: "#166534" }}
+                      >
+                        ✓ חריגה אושרה · {agentOrderMetadata[order.id].approved_by || "מנהל"}
+                      </span>
+                    )}
                   </td>
                   <td style={{ padding: "14px 20px" }}>
                     {/* OLD: <Button variant="ghost" size="icon" ... > */}
