@@ -22,7 +22,7 @@ const tolerateMissing = (result) =>
   isRpcNotInstalled(result?.error) ? { data: null, error: null, missing: true } : result;
 
 async function loadCommissionAdmin(agentId) {
- const [agents,ledger,payouts,preview,balance]=await Promise.all([
+ const [agents,ledger,payouts,preview,balance,monthlyReport]=await Promise.all([
   supabase.from("sales_agent_profiles")
     .select("auth_user_id,display_name,commission_pct,is_active")
     .order("display_name"),
@@ -38,17 +38,19 @@ async function loadCommissionAdmin(agentId) {
     :Promise.resolve({data:[],error:null}),
   agentId?supabase.rpc("sales_agent_commission_balance",{p_agent_id:agentId})
     :Promise.resolve({data:[],error:null}),
+  agentId?supabase.rpc("sales_agent_monthly_commission_report",{p_agent_id:agentId})
+    :Promise.resolve({data:[],error:null}),
  ]);
- const previewR=tolerateMissing(preview), balanceR=tolerateMissing(balance);
- for(const result of [agents,ledger,payouts,previewR,balanceR]){
+ const previewR=tolerateMissing(preview), balanceR=tolerateMissing(balance), monthlyR=tolerateMissing(monthlyReport);
+ for(const result of [agents,ledger,payouts,previewR,balanceR,monthlyR]){
    if(result.error)throw result.error;
  }
  return {agents:agents.data??[],ledger:ledger.data??[],
-   payouts:payouts.data??[],preview:previewR.data??[],
+   payouts:payouts.data??[],preview:previewR.data??[],monthlyReport:monthlyR.data??[],
    balance:(Array.isArray(balanceR.data)?balanceR.data[0]:balanceR.data)??null,
    // Which staged migrations are not installed, so the screen can say so
    // instead of showing zeroes that look like real figures.
-   missing:{preview:!!previewR.missing,balance:!!balanceR.missing}};
+   missing:{preview:!!previewR.missing,balance:!!balanceR.missing,monthly:!!monthlyR.missing}};
 }
 export default function AgentCommissionAdmin(){
  const {crmRole}=useAuth();
@@ -58,6 +60,7 @@ export default function AgentCommissionAdmin(){
  const [busy,setBusy]=useState(false);
  const [amount,setAmount]=useState("");
  const [month,setMonth]=useState("");
+ const [reportMonth,setReportMonth]=useState("");
  const [recorder,setRecorder]=useState("");
  const [confirmed,setConfirmed]=useState(false);
  const [notes,setNotes]=useState("");
@@ -148,6 +151,37 @@ export default function AgentCommissionAdmin(){
        שורת היתרה ורישום תשלום עמלה אינם זמינים עד להחלתה.
      </p>}
      {agentId&&data&&!q.error&&<>
+       <section className="rounded-xl border bg-white p-4 space-y-3">
+         <div className="flex flex-wrap gap-3 items-center justify-between">
+           <h2 className="font-bold">דוח עמלות חודשי לפי לקוח</h2>
+           <label className="text-sm">חודש:
+             <input type="month" className="border rounded-lg p-2 mr-2"
+               value={reportMonth} onChange={e=>setReportMonth(e.target.value)} />
+           </label>
+         </div>
+         <p className="text-xs text-slate-500">הדוח מציג גבייה שנרשמה כעמלה וקיזוזים; תשלומים שעדיין דורשים התאמה אינם נכללים.</p>
+         {data.missing?.monthly
+           ? <p className="text-amber-800">דוח חודשי אינו מותקן בשרת.</p>
+           : <div className="overflow-x-auto">
+             <table className="w-full text-right text-sm">
+               <thead><tr className="border-b">
+                 <th className="p-2">חודש</th><th className="p-2">לקוח</th>
+                 <th className="p-2">גבייה לפני מע״מ</th><th className="p-2">עמלה</th>
+               </tr></thead>
+               <tbody>
+                 {(data.monthlyReport??[]).filter(r=>!reportMonth||r.month?.slice(0,7)===reportMonth)
+                   .map(r=><tr className="border-b" key={r.month+"-"+r.customer_id}>
+                     <td className="p-2">{r.month?.slice(0,7)}</td>
+                     <td className="p-2">{r.customer_name}</td>
+                     <td className="p-2">{money(r.net_collected)}</td>
+                     <td className="p-2 font-semibold">{money(r.commission_amount)}</td>
+                   </tr>)}
+               </tbody>
+             </table>
+             {!(data.monthlyReport??[]).some(r=>!reportMonth||r.month?.slice(0,7)===reportMonth)&&
+               <p className="text-sm text-slate-500 p-2">אין עמלות רשומות לחודש זה.</p>}
+           </div>}
+       </section>
        <div className="grid gap-3 sm:grid-cols-3">
          <Summary label="עמלה מצטברת ברישום" value={money(earned)}/>
          <Summary label="עמלות שתועדו כשולמו" value={money(paid)}/>

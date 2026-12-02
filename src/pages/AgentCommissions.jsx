@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/api/supabaseClient";
 import { useAuth } from "@/lib/AuthContext";
@@ -30,6 +31,7 @@ async function loadCommissionPreview() {
  */
 export default function AgentCommissions() {
   const {crmRole}=useAuth();
+  const [month,setMonth]=useState("");
   const allowed=AGENT_FEATURES_ENABLED && crmRole==="agent";
   const q=useQuery({
     queryKey:["agent-commission-preview"],
@@ -38,6 +40,17 @@ export default function AgentCommissions() {
     refetchInterval:allowed?15000:false,
     refetchOnWindowFocus:true,
     retry:1,
+  });
+  const monthly=useQuery({
+    queryKey:["agent-monthly-commission-report"],
+    queryFn:async()=>{
+      const {data,error}=await supabase.rpc("sales_agent_monthly_commission_report",{});
+      if(error)throw error;
+      return data??[];
+    },
+    enabled:allowed,
+    refetchInterval:allowed?15000:false,
+    refetchOnWindowFocus:true,
   });
   if(!allowed)return <main dir="rtl" className="p-6">אין הרשאה לצפייה בעמלות.</main>;
   const rows=q.data??[];
@@ -70,6 +83,34 @@ export default function AgentCommissions() {
           <Summary title="עמלה מחושבת — טרם אושרה לתשלום" value={money(commission)}/>
           <Summary title="תשלומים שמצריכים בדיקה" value={review.length}/>
         </div>
+        <section className="rounded-xl border bg-white p-4 space-y-3">
+          <div className="flex flex-wrap justify-between gap-3 items-center">
+            <h2 className="font-bold">דוח עמלות לפי חודש ולקוח</h2>
+            <label className="text-sm">חודש:
+              <input className="border rounded-lg p-2 mr-2" type="month"
+                value={month} onChange={e=>setMonth(e.target.value)} />
+            </label>
+          </div>
+          <p className="text-xs text-slate-500">רק עמלות שרשם המנהל לאחר התאמת גבייה וזיכויים. סכומים שדורשים התאמה אינם כלולים.</p>
+          {monthly.error&&<p className="text-red-700 text-sm">לא ניתן להציג את הדוח החודשי.</p>}
+          {monthly.isLoading&&<p className="text-sm">טוען דוח עמלות...</p>}
+          {!monthly.error&&!monthly.isLoading&&<div className="overflow-x-auto">
+            <table className="w-full text-right text-sm">
+              <thead><tr className="border-b"><th className="p-2">חודש</th><th className="p-2">לקוח</th>
+                <th className="p-2">גבייה לפני מע״מ</th><th className="p-2">עמלה</th></tr></thead>
+              <tbody>{(monthly.data??[]).filter(r=>!month||r.month?.slice(0,7)===month).map(r=>(
+                <tr key={r.month+"-"+r.customer_id} className="border-b">
+                  <td className="p-2">{r.month?.slice(0,7)}</td>
+                  <td className="p-2">{r.customer_name}</td>
+                  <td className="p-2">{money(r.net_collected)}</td>
+                  <td className="p-2 font-semibold">{money(r.commission_amount)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+            {!(monthly.data??[]).some(r=>!month||r.month?.slice(0,7)===month)&&
+              <p className="p-2 text-sm text-slate-500">אין עדיין עמלות רשומות בחודש זה.</p>}
+          </div>}
+        </section>
         <section className="rounded-xl border bg-white p-4">
           <h2 className="font-bold mb-3">פירוט תשלומים שנכללו בחישוב</h2>
           {!eligible.length&&<p className="text-slate-500 text-sm">אין עדיין תשלומים שניתן לשייך לעמלה.</p>}
