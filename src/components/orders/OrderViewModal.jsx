@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -42,29 +42,62 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
   // level out of every line an agent reads, and the agent catalogue carries a
   // product's cost but not its purchase level — so neither source can cost a
   // line. The owner has approved an agent seeing the profitability of its own
-  // customers' orders, and the server decides which those are: this reader
-  // checks the assignment and refuses any other order outright.
+  // customers' orders, and the server decides which those are: the reader
+  // checks the assignment AND the owner's access code, and refuses anything
+  // else outright.
   //
   // What comes back is fed to the SAME documentProfit as the owner's, so the
   // agent sees the owner's figures for that order, not a second calculation.
+  //
+  // It is fetched when the code is entered, not when the dialog opens: the
+  // code is what authorises it, so there is nothing to ask for before it.
   const { crmRole } = useAuth();
   const isAgent = crmRole === "agent";
   const [agentScopeVerified, setAgentScopeVerified] = useState(false);
 
+  // WHICH REQUEST THE ANSWER BELONGS TO.
+  //
+  // Switching orders, or closing the popup, leaves a request in flight. Its
+  // answer would otherwise arrive and mark the CURRENT order verified with the
+  // PREVIOUS order's lines — the agent would be looking at another document's
+  // profit under this document's number. Every fetch takes the token that was
+  // current when it started, and a stale answer is dropped unread.
+  const profitabilityToken = useRef(0);
+  const dropAgentProfitability = () => {
+    profitabilityToken.current += 1;
+    setAgentScopeVerified(false);
+    setEnrichedItems([]);
+  };
+
+  // The code, checked by the server that holds it, and the lines in the same
+  // call — a yes IS the payload, so there is no window where one is true and
+  // the other is not.
+  const fetchAgentProfitability = async (accessCode) => {
+    const token = (profitabilityToken.current += 1);
+    const { data, error } = await supabase.rpc(
+      "sales_agent_order_items_with_cost",
+      { p_order_id: order.id, p_access_code: accessCode });
+    // Another order was selected, or the popup was closed, while this was out.
+    if (token !== profitabilityToken.current) return false;
+    // Fail closed: a wrong code, an order out of scope, or a reader that is
+    // not deployed yet. The popup shows an agent nothing rather than a figure
+    // it cannot stand by.
+    if (error || !Array.isArray(data)) {
+      setEnrichedItems([]);
+      setAgentScopeVerified(false);
+      return false;
+    }
+    setEnrichedItems(data);
+    setAgentScopeVerified(true);
+    return true;
+  };
+
+  // An agent's lines are never enriched from the catalogue: the reader above
+  // is the only source, and it answers only with a code.
   useEffect(() => {
-    if (!order?.id) { setEnrichedItems([]); setAgentScopeVerified(false); return; }
+    if (isAgent) { dropAgentProfitability(); return; }
+    if (!order?.id) { setEnrichedItems([]); return; }
     const enrichItems = async () => {
-      if (isAgent) {
-        setAgentScopeVerified(false);
-        const { data, error } = await supabase.rpc(
-          "sales_agent_order_items_with_cost", { p_order_id: order.id });
-        // Fail closed: out of scope, or the reader is not deployed yet, and the
-        // popup shows an agent nothing rather than a figure it cannot stand by.
-        if (error || !Array.isArray(data)) { setEnrichedItems([]); return; }
-        setEnrichedItems(data);
-        setAgentScopeVerified(true);
-        return;
-      }
       const items = order.items || [];
       const missingIds = items
         .filter(i => (i.buy_price === undefined || i.buy_price === null || i.buy_price === "") && i.product_id)
@@ -284,11 +317,20 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
           open={accessCodeOpen}
           onOpenChange={setAccessCodeOpen}
           correctCode={businessSettings?.profitability_access_code || "1234"}
+          // THE OWNER'S PATH IS UNCHANGED: no validate, so the code is compared
+          // as it always was. An agent's code goes to the server, which holds
+          // the real one and returns the lines in the same answer.
+          validate={isAgent ? fetchAgentProfitability : null}
           onSuccess={() => { setAccessCodeOpen(false); setProfitabilityModalOpen(true); }}
         />
         <ProfitabilityModal
           open={profitabilityModalOpen}
-          onOpenChange={setProfitabilityModalOpen}
+          onOpenChange={(v) => {
+            setProfitabilityModalOpen(v);
+            // Closing it discards the agent's figures and invalidates anything
+            // still in flight, so reopening asks for the code again.
+            if (!v && isAgent) dropAgentProfitability();
+          }}
           agentScopeVerified={agentScopeVerified}
           totalCostNet={profit.totalCostNet}
           totalSalesNet={profit.totalSalesNet}
