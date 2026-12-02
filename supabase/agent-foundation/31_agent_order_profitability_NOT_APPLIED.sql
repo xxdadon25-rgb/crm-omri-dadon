@@ -42,7 +42,7 @@
 -- anything, the catalogue at large, and every other document type. This reader
 -- answers for one order id at a time and returns its lines only.
 --
--- THE ACCESS CODE IS CHECKED HERE TOO.
+-- THE ACCESS CODE IS CHECKED HERE TOO — AGAINST THE PRIVATE STORE.
 --
 -- The CRM gates every profitability popup behind the owner's code, but that
 -- gate is a comparison in the browser: it decides which dialog to show, and
@@ -51,17 +51,19 @@
 -- code would have been the only thing standing between it and a cost figure,
 -- and it would not have been standing anywhere the agent could not step over.
 --
--- So the code is re-checked against the OWNER'S OWN business_settings row,
--- with the same `|| '1234'` fallback the screens use when it has never been
--- set, so the owner's workflow and the code they already use are unchanged.
+-- It is NOT checked against business_settings.profitability_access_code.
+-- That column is readable by anon — public_read_business_settings is
+-- `using (true)` for role public, and anon holds the SELECT grant — so a
+-- caller can read the expected answer before offering it. 32 moves the code
+-- into a private store as a bcrypt hash and empties that column; this function
+-- asks that store, which is rate limited and can only say yes or no.
+--
 -- A wrong code raises one indistinguishable error and returns nothing.
 --
--- NOT A BRUTE-FORCE DEFENCE. The code is short and this function can be
--- called in a loop; what it is, is the same gate the owner intended, applied
--- where it cannot be walked past. Throttling attempts needs somewhere to
--- record them, which is a schema change and is deliberately not in here.
---
--- Requires 01_schema (profiles, assignments), orders and business_settings.
+-- Requires 01_schema (profiles, assignments), orders, and
+-- 32_profitability_credential_store — APPLY 32 FIRST. Without it
+-- verify_profitability_access_code does not exist and this function refuses
+-- every request, which is the safe direction.
 begin;
 
 -- The single-argument form from the first draft never reached production.
@@ -73,14 +75,15 @@ create or replace function public.sales_agent_order_items_with_cost(
   p_access_code text
 )
 returns jsonb
-language plpgsql stable security definer
+-- VOLATILE, not stable: the code check records a failed attempt, which is a
+-- write. A stable function may not write, and would be free to be cached.
+language plpgsql volatile security definer
 set search_path = ''
 as $items$
 declare
   v_caller uuid := auth.uid();
   v_owner uuid;
   v_order public.orders%rowtype;
-  v_expected_code text;
 begin
   if v_caller is null then raise exception 'not_authenticated'; end if;
   if p_order_id is null then raise exception 'invalid_order'; end if;
@@ -105,20 +108,12 @@ begin
       and ca.customer_id = v_order.customer_id
   ) then raise exception 'order_not_in_agent_scope'; end if;
 
-  -- THE OWNER'S CODE, from the owner's own settings row. `coalesce` on a
-  -- blank or absent value matches what the screens do, so a business that has
-  -- never set one keeps working exactly as it does today.
-  select coalesce(nullif(btrim(bs.profitability_access_code), ''), '1234')
-    into v_expected_code
-  from public.business_settings bs
-  where bs.user_id = v_owner
-  limit 1;
-  v_expected_code := coalesce(v_expected_code, '1234');
-
-  -- One error for a missing code and for a wrong one: a caller learns only
-  -- that it was refused.
-  if p_access_code is null
-     or btrim(p_access_code) <> v_expected_code
+  -- THE CODE, answered by the private store. It resolves this caller's
+  -- business from the same active agent profile checked above, counts the
+  -- failure if there is one, and refuses to answer at all after ten in
+  -- fifteen minutes. One error for a missing code and for a wrong one: a
+  -- caller learns only that it was refused.
+  if not public.verify_profitability_access_code(p_access_code)
   then raise exception 'profitability_code_invalid'; end if;
 
   -- The lines as stored, cost included. This is the agent's own customer's

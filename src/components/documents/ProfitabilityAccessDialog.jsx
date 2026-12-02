@@ -31,6 +31,11 @@ export default function ProfitabilityAccessDialog({ open, onOpenChange, correctC
         onSuccess(code);
         setCode("");
         setError("");
+      } catch (err) {
+        // Throttled, or no code configured: say which, rather than letting it
+        // read as another wrong guess.
+        setError(err?.message || "קוד שגוי");
+        setCode("");
       } finally {
         setChecking(false);
       }

@@ -12,6 +12,7 @@ import ProfitabilityAccessDialog from "@/components/documents/ProfitabilityAcces
 import ProfitabilityModal from "@/components/documents/ProfitabilityModal";
 import { documentProfit } from "@/lib/documentProfit";
 import { useAuth } from "@/lib/AuthContext";
+import { verifyProfitabilityCode } from "@/lib/profitabilityAccess";
 
 // const statusColors = {
 //   "טיוטה": "bg-gray-100 text-gray-700",
@@ -316,11 +317,17 @@ export default function OrderViewModal({ open, onOpenChange, order, onEdit, onDo
         <ProfitabilityAccessDialog
           open={accessCodeOpen}
           onOpenChange={setAccessCodeOpen}
-          correctCode={businessSettings?.profitability_access_code || "1234"}
-          // THE OWNER'S PATH IS UNCHANGED: no validate, so the code is compared
-          // as it always was. An agent's code goes to the server, which holds
-          // the real one and returns the lines in the same answer.
-          validate={isAgent ? fetchAgentProfitability : null}
+          // THE CODE IS CHECKED BY THE SERVER, FOR BOTH.
+          //
+          // business_settings.profitability_access_code is readable by anon, so
+          // comparing against it was never a gate — and 32 empties it, which
+          // would have left every screen falling back to "1234".
+          //
+          // An agent's code goes to the reader that returns the lines in the
+          // same answer, so there is no window where the code is accepted but
+          // the payload is not. The owner's goes to the verifier, which is the
+          // same store, and the owner's own enrichment path is untouched.
+          validate={isAgent ? fetchAgentProfitability : verifyProfitabilityCode}
           onSuccess={() => { setAccessCodeOpen(false); setProfitabilityModalOpen(true); }}
         />
         <ProfitabilityModal

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { setProfitabilityCode } from "@/lib/profitabilityAccess";
 import { supabase } from "@/api/supabaseClient";
 import { useAuth } from "@/lib/AuthContext";
 import { Upload, Save, Link2, Eye, EyeOff, Lock, ArrowLeft } from "lucide-react";
@@ -28,7 +29,9 @@ export default function Settings() {
     business_name: "", logo_url: "", phone: "", email: "",
     address: "", tax_id: "", vat_rate: 17, quote_counter: 1000, invoice_counter: 1000,
     api_url: "", api_key: "", api_secret: "", api_company_id: "",
-    profitability_access_code: "1234",
+    // The access code is NOT part of this form any more. It is set through
+    // its own RPC and kept as a hash; carrying it here would mean sending a
+    // credential to a table anon can read.
     whatsapp_template: "שלום {שם},\n\n{סוג_מסמך} שלך מוכנה.\n\nמספר: {מספר}\nסך הכול לתשלום: ₪{סכום}\n\nתודה שבחרת בא.ד שיווק והפצה.",
   });
   const [saving, setSaving] = useState(false);
@@ -56,7 +59,6 @@ export default function Settings() {
         api_key: existing.api_key || "",
         api_secret: existing.api_secret || "",
         api_company_id: existing.api_company_id || "",
-        profitability_access_code: existing.profitability_access_code || "1234",
         whatsapp_template: existing.whatsapp_template || "שלום {שם},\n\n{סוג_מסמך} שלך מוכנה.\n\nמספר: {מספר}\nסך הכול לתשלום: ₪{סכום}\n\nתודה שבחרת בא.ד שיווק והפצה.",
       });
     }
@@ -91,10 +93,9 @@ export default function Settings() {
       toast.error("יש להזין את הקוד הנוכחי");
       return;
     }
-    if (currentCodeInput !== form.profitability_access_code) {
-      toast.error("הקוד הנוכחי שגוי");
-      return;
-    }
+    // The CURRENT code is no longer compared here: this screen could only ever
+    // compare against a column anon can read, and 32 empties it. The store
+    // checks it, and refuses the change if it is wrong.
     if (!newCodeInput) {
       toast.error("יש להזין קוד חדש");
       return;
@@ -110,22 +111,15 @@ export default function Settings() {
 
     setSavingCode(true);
     try {
-      let dbError = null;
-      if (existing?.id) {
-        const { error } = await supabase.from("business_settings")
-          .update({ profitability_access_code: newCodeInput })
-          .eq("id", existing.id);
-        dbError = error;
-      } else {
-        const { error } = await supabase.from("business_settings")
-          .insert({ profitability_access_code: newCodeInput, user_id: user.id });
-        dbError = error;
-      }
-      if (dbError) {
-        toast.error("שגיאה בשמירה: " + dbError.message);
+      // One call: it verifies the current code against the hash and replaces
+      // it. The plaintext column is never written — a trigger keeps it null,
+      // because this table is readable by anon.
+      try {
+        await setProfitabilityCode(currentCodeInput, newCodeInput);
+      } catch (err) {
+        toast.error(err?.message || "שמירת הקוד נכשלה");
         return;
       }
-      setForm(prev => ({ ...prev, profitability_access_code: newCodeInput }));
       setCurrentCodeInput("");
       setNewCodeInput("");
       setConfirmCodeInput("");

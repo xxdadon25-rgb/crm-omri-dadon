@@ -68,10 +68,11 @@ test("only a server-verified order opens the popup for an agent", () => {
   assert.equal(agentUiCaps("manager").canSeeMargin, true);
 });
 
-test("the access code and the manager's behaviour are preserved", () => {
+test("the access code still gates the popup, for everyone", () => {
   const modal = read("src/components/orders/OrderViewModal.jsx");
-  // The code still gates the popup, for everyone, and the fallback is unchanged.
-  assert.match(modal, /correctCode=\{businessSettings\?\.profitability_access_code \|\| "1234"\}/);
+  // The gate is unchanged in behaviour; what moved is where the comparison
+  // happens — see tests/profitabilityCredentialStore.test.js for why.
+  assert.match(modal, /validate=\{isAgent \? fetchAgentProfitability : verifyProfitabilityCode\}/);
   assert.match(modal, /onSuccess=\{\(\) => \{ setAccessCodeOpen\(false\); setProfitabilityModalOpen\(true\); \}\}/);
 });
 
@@ -123,13 +124,10 @@ test("the access code is verified by the server, not only in the dialog", () => 
   assert.match(sql, /p_access_code text/);
   assert.match(sql,
     /drop function if exists public\.sales_agent_order_items_with_cost\(uuid\);/);
-  // Read from the OWNER's own settings row, with the screens' own fallback so
-  // a business that never set a code keeps working.
-  assert.match(sql, /from public\.business_settings bs\s*\n\s*where bs\.user_id = v_owner/);
-  assert.match(sql, /coalesce\(nullif\(btrim\(bs\.profitability_access_code\), ''\), '1234'\)/);
-  // One refusal for a missing and a wrong code alike.
+  // Answered by the private store, because the column it used to be compared
+  // against is readable by anon.
   assert.match(sql,
-    /if p_access_code is null\s*\n\s*or btrim\(p_access_code\) <> v_expected_code\s*\n\s*then raise exception 'profitability_code_invalid'/);
+    /if not public\.verify_profitability_access_code\(p_access_code\)\s*\n\s*then raise exception 'profitability_code_invalid'/);
   // The check comes BEFORE the lines are returned.
   assert.ok(sql.indexOf("profitability_code_invalid")
           < sql.indexOf("coalesce(v_order.items"));
@@ -141,12 +139,13 @@ test("the access code is verified by the server, not only in the dialog", () => 
   assert.ok(!/function public\.sales_agent_order_items_with_cost\(uuid\)\s*\n\s*to authenticated/.test(sql));
 });
 
-test("the agent's code goes to the server; the owner's dialog is unchanged", () => {
+test("the agent's code goes to the reader that returns the lines", () => {
   const dialog = read("src/components/documents/ProfitabilityAccessDialog.jsx");
   // Opt-in: without `validate` the dialog behaves exactly as before.
   assert.match(dialog, /validate = null \}\) \{/);
   assert.match(dialog, /if \(validate\) \{/);
   assert.match(dialog, /const ok = await validate\(code\);/);
+  // The comparison path is still there for any caller that has no validator.
   assert.match(dialog, /if \(code === correctCode\) \{/);
   // A failed server check says the same thing a failed comparison does.
   assert.equal((dialog.match(/setError\("קוד שגוי"\)/g) || []).length, 2);
@@ -154,12 +153,12 @@ test("the agent's code goes to the server; the owner's dialog is unchanged", () 
   assert.match(dialog, /disabled=\{checking\}/);
 
   const modal = read("src/components/orders/OrderViewModal.jsx");
-  assert.match(modal, /validate=\{isAgent \? fetchAgentProfitability : null\}/);
+  assert.match(modal, /validate=\{isAgent \? fetchAgentProfitability : verifyProfitabilityCode\}/);
   // The code is sent with the request, and nothing is fetched before it.
   assert.match(modal,
     /\{ p_order_id: order\.id, p_access_code: accessCode \}/);
-  // The owner's comparison and fallback code are untouched.
-  assert.match(modal, /correctCode=\{businessSettings\?\.profitability_access_code \|\| "1234"\}/);
+  // The owner's code is verified by the same store, not by this screen.
+  assert.match(modal, /: verifyProfitabilityCode\}/);
 });
 
 test("a late answer cannot verify the order that is on screen now", () => {
