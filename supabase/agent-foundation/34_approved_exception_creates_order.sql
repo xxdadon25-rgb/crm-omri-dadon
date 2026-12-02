@@ -150,7 +150,7 @@ begin
     then raise exception 'cost_missing'; end if;
 
     v_snapshot := (v_req.order_payload->'cost_snapshot')->(v_idx-1);
-    if v_snapshot is null or v_snapshot->>'product_id' <> v_product.id::text
+    if v_snapshot is null or v_snapshot->>'product_id' is distinct from v_product.id::text
        or (v_snapshot->>'buy_price')::numeric is distinct from v_product.buy_price
        or coalesce((v_snapshot->>'active')::boolean,false) is distinct from true
     then raise exception 'exception_cost_changed_request_again'; end if;
