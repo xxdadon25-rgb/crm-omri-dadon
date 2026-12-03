@@ -1,0 +1,41 @@
+name: Recovery dependency lock sync (isolated branch)
+
+on:
+  push:
+    branches:
+      - chore/disaster-recovery-preparation
+    paths:
+      - package.json
+      - .github/workflows/recovery-lock-sync.yml
+
+permissions:
+  contents: write
+
+jobs:
+  lockfile:
+    if: github.ref == 'refs/heads/chore/disaster-recovery-preparation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout isolated recovery branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: chore/disaster-recovery-preparation
+          persist-credentials: true
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Generate lockfile without running install scripts
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Check lockfile is installable
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Commit lockfile on recovery branch only
+        run: |
+          git add package-lock.json
+          if git diff --cached --quiet; then
+            echo "Lockfile already synchronized"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'chore(recovery): sync npm lockfile for Blob SDK'
+          git push origin HEAD:chore/disaster-recovery-preparation
