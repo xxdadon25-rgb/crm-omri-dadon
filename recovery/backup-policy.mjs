@@ -62,3 +62,15 @@ export function makeUploadQuota(existingBlobs, maxBytes = SAFETY_LIMIT_BYTES, he
     used() { return reserved; }
   };
 }
+
+export function reusableSnapshotEntries(previousItems, storedBlobs) {
+  // Missing or mismatched Blob objects must be fetched again from the source.
+  // Otherwise a new manifest could point at an object that cannot be restored.
+  const available = new Map(storedBlobs.map(blob => [blob.pathname, blob.size]));
+  return previousItems.filter(item =>
+    item.blobPath &&
+    Number.isSafeInteger(item.bytes) &&
+    available.get(item.blobPath) === item.bytes &&
+    /^[a-f0-9]{64}$/.test(item.sha256 ?? '')
+  );
+}
