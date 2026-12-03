@@ -77,7 +77,9 @@ export function reusableSnapshotEntries(previousItems, storedBlobs) {
 
 export function newestCompleteManifestBlob(blobs) {
   const manifests = blobs.filter(x => typeof x.pathname==='string'
-    && /^quickstock-backup\\/manifests\\/[^/]+\\.json$/.test(x.pathname));
+    && x.pathname.startsWith('quickstock-backup/manifests/')
+    && x.pathname.endsWith('.json')
+    && !x.pathname.slice('quickstock-backup/manifests/'.length).includes('/'));
   if (manifests.length===0) return null;
   const dated=manifests.map(x => {
     const stamp=x.uploadedAt ?? x.uploaded_at ?? x.createdAt;
