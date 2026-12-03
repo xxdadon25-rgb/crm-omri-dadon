@@ -29,3 +29,14 @@ GitHub Actions artifacts on a typical GitHub Free account include 500 MB storage
 
 ## Restore verification status
 NOT VERIFIED. No backup automation has been activated. Do not mark the system as disaster-recovery ready.
+
+## 2026-12-03 stage 2 - Vercel private Blob mirror
+- Private Vercel Blob store `quickstock-disaster-recovery` exists and is connected only to production on `crm-omri-dadon`; it was EMPTY when checked.
+- Team is Vercel HOBBY, whose dashboard reports 1 GB included Storage; seven full Storage copies (~2.25 GB) do not fit without paid usage.
+- Added `api/backup-storage.js` prototype on this *non-production branch* only. It has explicit opt-in `ENABLE_STORAGE_BACKUP=true`, requires `CRON_SECRET`, and checks a conservative 750 MiB cap. It copies only changed objects into private immutable paths and writes a manifest only after a full pass.
+- NOT RUN, TESTED, DEPLOYED, SCHEDULED OR ENABLED. No cron has been registered.
+- Prototype currently requires installing pinned `@vercel/blob` (compatible with OIDC) with a synchronized package lock; do not merge into main before build and isolated restore tests.
+- Before activation, implement 7-day manifest retention + garbage collection with reachability checks, robust pagination/in-progress retry for the 954-object initial copy, exact object hash and snapshot validation, and failed-run alerting.
+- Validate the Hobby execution-time allowance and monthly advanced-operation limits; do not presume zero charges.
+- Use Vercel-provided OIDC for Blob; never add a static read-write token to public repo. Supabase read credentials must stay on server.
+- An independent full database export remains necessary to survive total loss of the Supabase project.
