@@ -102,3 +102,16 @@ NOT VERIFIED. No backup automation has been activated. Do not mark the system as
 - Disabled `RECOVERY_MIGRATION_PREVIEW` and `RECOVERY_MANIFEST_PREVIEW` and deleted both temporary handlers from recovery branch. Historical preview deploy URLs can still contain removed functions, but are hard-expired and bounded.
 - Production `ENABLE_STORAGE_BACKUP=false`; automatic daily backup NOT active. **854 source files are not yet in the private full backup; database independent export also NOT done**.
 - No production CRM changes and no new billing plan or purchases were made.
+
+## 2026-12-04 stage 10 — FULL Storage-only private disaster recovery snapshot completed
+- Read-only Supabase inventory confirmed **954** Storage objects across six buckets, totaling **336,621,673 bytes**.
+- Initial live migration through isolated authenticated Preview deployments transferred and SHA256-verified **all 954** source objects to private Vercel Blob, using bounded per-request upload caps. It resumed from the previous 100 objects and re-read each newly copied Blob immediately to confirm SHA-256 equality.
+- The final Preview response was `{"ok":true,"complete":true,"sourceCount":954,"stored":954,"uploaded":8,"verified":8,"bytes":336621673,"manifestVerified":true}`.
+- The complete, private Storage recovery manifest lives at **`quickstock-backup/manifests/initial-2026-12-04.json`**, marked `complete:true`, containing all original bucket/path/size/modified/sha256/Blob locations; read-back and manifest shape validation passed.
+- Live **independent-of-Supabase** restore rehearsal: read the manifest and Blob-only object listing, verified all **954** manifest references refer to existing equal-sized Blob objects, then read and SHA256-verified a sample from each **six** original Storage buckets, without contacting Supabase. Output `{"ok":true,"restoreRehearsal":true,"sourceNotUsed":true,"complete":true,"manifestEntries":954,"listedObjects":957,"coveredBuckets":6,"sampleFilesReadAndVerified":6,"manifestBytes":336621673}`.
+- 957 Blob objects comprise 954 backed-up source objects, one legacy 3612-byte smoke object, one earlier 100-file PARTIAL manifest, and one completed 954-file manifest.
+- End-to-end restoration of *every* file into a replacement project has **not** been tested. The six-bucket sample plus all-954 metadata audit is the proven restoration check.
+- Disabled the temporary Preview flags `RECOVERY_FULL_COPY_PREVIEW` and `RECOVERY_AUDIT_PREVIEW`, deleted both temporary handlers from the development branch. Historical immutable Preview deployments contain expired handlers; no new production deploy.
+- Production `ENABLE_STORAGE_BACKUP=false`, so this is a one-time full Storage snapshot, NOT a scheduled backup. Source records may change after its snapshot time.
+- Additional disaster recovery requirements: independent PostgreSQL DB backup with public data **and auth schema**, schema/functions/RLS/triggers and 17 Edge Functions; restore test on a separate isolated database; scheduled incremental Storage update with quota monitoring and alerting; prevent backups in progress from being marked complete.
+- Counted by read-only SQL: **58 public** database tables and **27 auth** tables, plus **17 Edge Functions**. The Supabase Pro automatic database backup remains distinct from this standalone Storage archive.
