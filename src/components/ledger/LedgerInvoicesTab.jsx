@@ -104,15 +104,26 @@ export default function LedgerInvoicesTab({ invoices, loading, onPreview, busine
                       nor settled. */}
                   {(() => {
                     const pos = invoicePosition(invoice, creditNotes);
-                    if (pos.state === CREDIT_STATE.FULL) {
-                      return <Badge className={getPaymentStatusColor("זוכה")}>זוכה</Badge>;
-                    }
-                    if (pos.state === CREDIT_STATE.PARTIAL) {
+                    // Credit and payment are different accounting events.
+                    // Always show the credit; show actual payment state beneath
+                    // it, based on money collected vs the post-credit amount.
+                    const creditLabel = pos.state === CREDIT_STATE.FULL ? "זוכה"
+                      : pos.state === CREDIT_STATE.PARTIAL ? "זוכה חלקית"
+                      : null;
+                    const paymentLabel = pos.paidAg > 0
+                      ? (pos.outstandingAg <= 0 ? "שולם" : "שולם חלקית")
+                      : (pos.netReceivableAg > 0 ? "ממתין לתשלום" : null);
+                    if (creditLabel) {
                       return (
-                        <Badge className={getPaymentStatusColor("זוכה")}
-                          title={`זוכה ₪${(pos.creditedAg / 100).toLocaleString()} מתוך ₪${(pos.totalAg / 100).toLocaleString()} · נותר ₪${(pos.outstandingAg / 100).toLocaleString()}`}>
-                          זוכה חלקית
-                        </Badge>
+                        <div className="flex flex-col items-start gap-1">
+                          <Badge className={getPaymentStatusColor("זוכה")}
+                            title={`זוכה ₪${(pos.creditedAg / 100).toLocaleString()} מתוך ₪${(pos.totalAg / 100).toLocaleString()} · נותר ₪${(pos.outstandingAg / 100).toLocaleString()}`}>
+                            {creditLabel}
+                          </Badge>
+                          {paymentLabel && (
+                            <Badge className={getPaymentStatusColor(paymentLabel)}>{paymentLabel}</Badge>
+                          )}
+                        </div>
                       );
                     }
                     return (
