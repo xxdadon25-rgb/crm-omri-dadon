@@ -37,7 +37,7 @@ export default function DebtSummary() {
   // 200 of 1,000 owes 800, and that cannot be read off the invoice row.
   const { data: creditNotes = [], isLoading: loadingCreditNotes, isError: creditNotesError } = useQuery({
     queryKey: ["credit_notes"],
-    queryFn: () => base44.entities.CreditNote.list(),
+    queryFn: () => base44.entities.CreditNote.list("-created_at"),
     staleTime: 60_000,
   });
 
@@ -252,7 +252,7 @@ export default function DebtSummary() {
           {/* OLD: <p className="text-muted-foreground text-sm mt-0.5"> */}
           <p style={{ fontSize: 13, color: MUTED, margin: "2px 0 0", fontFamily: "'Heebo', sans-serif" }}>לקוחות עם חשבוניות שטרם שולמו במלואן</p>
         </div>
-        {!loading && rows.length > 0 && (
+        {!loading && !creditNotesError && rows.length > 0 && (
           <div style={{ textAlign: "left" }}>
             {/* OLD: <p className="text-xs text-muted-foreground">סה״כ חוב מצטבר</p> */}
             <p style={{ fontSize: 11, color: MUTED, margin: "0 0 2px", fontFamily: "'Heebo', sans-serif" }}>סה״כ חוב מצטבר</p>
