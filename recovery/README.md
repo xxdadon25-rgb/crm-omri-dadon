@@ -47,3 +47,11 @@ NOT VERIFIED. No backup automation has been activated. Do not mark the system as
 - Verified Vercel production has the connected `BLOB_STORE_ID` and Supabase connection settings. `CRON_SECRET` and `ENABLE_STORAGE_BACKUP` are **not configured**, so the handler must remain disabled.
 - Dependency `@vercel/blob` is NOT installed in the project package manifest/lockfile. Do not deploy until dependency, lockfile, build, protected cron authorization, retry, retention, and isolated restore are completed.
 - Continue to treat 1GB Hobby quota, 2k advanced operation allowance, request runtime, and database-export independence as blockers for a FULL recoverable solution without unexpected charges.
+
+## 2026-12-03 stage 4 - verified configuration (safe, no production deploy)
+- Vercel project `crm-omri-dadon` now has a sensitive `CRON_SECRET` set for production and `ENABLE_STORAGE_BACKUP=false` explicitly set for production. Both were verified by listing environment-variable metadata **without decrypting secrets**.
+- Vercel private Blob store is connected to exactly one project and remained EMPTY (0 files, 0 bytes).
+- Six pure-policy tests were executed locally with Node 22; **6/6 passed**. They are **not** end-to-end backups, and not proof of recovery.
+- The export handler exists only on the non-production branch; application dependency and lockfile are not updated, so it cannot safely be deployed yet.
+- Do not flip feature flag until the project builds with the Blob SDK, source access is validated, 954-object initial copy successfully completes, cost limits are confirmed, and an isolated restore is successful.
+- Still no independent full database dump; therefore disaster recovery for total Supabase-project loss remains incomplete.
