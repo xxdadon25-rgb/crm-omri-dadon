@@ -13,6 +13,7 @@ const PREFIX = 'quickstock-backup/';
 const MAX_BYTES = 750 * 1024 * 1024; // guard below current 1GB hobby allowance
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_IN_FLIGHT = 4;
+const MAX_UPLOADS_PER_RUN = 100; // bounded uploads; progress resumes from existing content-addressed objects
 const REQUEST_BUDGET_MS = 240_000;
 export const config = { maxDuration: 300 };
 
@@ -100,6 +101,7 @@ async function runBackup() {
   }
   // In-flight copies are limited. A failed copy prevents the new manifest from publishing.
   let index=0;
+  let uploaded=0;
   async function worker() {
     while(index<newFiles.length) {
       const at=newFiles[index++], file=source[at];
@@ -113,13 +115,22 @@ async function runBackup() {
       const blobPath=PREFIX+'objects/'+keyHash+'/'+sha256;
       // If an earlier interrupted run uploaded it, use that immutable content object.
       if (quota.reserve(blobPath, bytes.length)) {
+        if (uploaded >= MAX_UPLOADS_PER_RUN) {
+          // Release is not needed: the quota reservation is local to this invocation.
+          // No partial manifest is published; the next run discovers existing objects.
+          continue;
+        }
+        uploaded++;
         await put(blobPath, bytes, {access:'private', addRandomSuffix:false, contentType:'application/octet-stream'});
       }
       items[at]={...file,blobPath,sha256};
     }
   }
   await Promise.all(Array.from({length:Math.min(MAX_IN_FLIGHT,newFiles.length)},()=>worker()));
-  if(items.some(x=>!x)) throw new Error('Incomplete file manifest');
+  if(items.some(x=>!x)) {
+    return {complete:false, uploaded, remaining:items.filter(x=>!x).length,
+      sourceCount:source.length, note:'Partial upload: no complete snapshot published'};
+  }
   const stamp=new Date().toISOString().replace(/[:.]/g,'-');
   const manifest={version:1, createdAt:new Date().toISOString(), sourceProject:'nzmpxacaovhtmyvhtjtb',
     items, count:items.length, bytes:items.reduce((x,i)=>x+i.bytes,0)};
