@@ -267,7 +267,11 @@ export default function DebtSummary() {
         )}
       </div>
 
-      {loading ? (
+      {creditNotesError ? (
+        <div role="alert" className="heillo-card" style={{ padding: 24, color: "#b91c1c" }}>
+          לא ניתן לחשב יתרות: טעינת הזיכויים נכשלה. רענן את הדף.
+        </div>
+      ) : loading ? (
         <div style={{ display: "flex", justifyContent: "center", padding: "64px 0" }}>
           <Loader2 style={{ width: 28, height: 28, color: MUTED, animation: "spin 1s linear infinite" }} />
         </div>
