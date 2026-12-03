@@ -35,3 +35,30 @@ export function verifyManifest(manifest) {
     throw new Error('Manifest count/size mismatch');
   return true;
 }
+
+export function makeUploadQuota(existingBlobs, maxBytes = SAFETY_LIMIT_BYTES, headroomBytes = 1024 * 1024) {
+  if (!Array.isArray(existingBlobs) || !Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error('Invalid storage quota');
+  const objects = new Map();
+  let reserved = 0;
+  for (const object of existingBlobs) {
+    if (!object.pathname || !Number.isSafeInteger(object.size) || object.size < 0 || objects.has(object.pathname))
+      throw new Error('Invalid or duplicate stored object');
+    objects.set(object.pathname, object.size);
+    reserved += object.size;
+  }
+  if (reserved + headroomBytes > maxBytes) throw new Error('Existing backup exceeds capacity guard');
+  return {
+    reserve(path, bytes) {
+      if (!path || !Number.isSafeInteger(bytes) || bytes < 0) throw new Error('Invalid upload');
+      if (objects.has(path)) {
+        if (objects.get(path) !== bytes) throw new Error('Existing object has unexpected size');
+        return false;
+      }
+      if (reserved + bytes + headroomBytes > maxBytes) throw new Error('Capacity guard reached before upload');
+      objects.set(path, bytes);
+      reserved += bytes;
+      return true;
+    },
+    used() { return reserved; }
+  };
+}
