@@ -12,7 +12,7 @@ const BUCKETS = ['delivery-documents', 'expense-attachments', 'payment-attachmen
 const PREFIX = 'quickstock-backup/';
 const MAX_BYTES = 750 * 1024 * 1024; // guard below current 1GB hobby allowance
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
-const MAX_IN_FLIGHT = 6;
+const MAX_IN_FLIGHT = 4;
 const REQUEST_BUDGET_MS = 240_000;
 export const config = { maxDuration: 300 };
 
@@ -86,7 +86,10 @@ async function runBackup() {
     .sort((a,b)=>a.pathname.localeCompare(b.pathname));
   const previous = await readManifest(manifests.at(-1));
   if (previous) verifyManifest(previous);
-  const plan = planBackup(source, previous?.items ?? [], totalStored, MAX_BYTES);
+  // A partial previous run can already contain new objects. Use actual per-put accounting below.
+  const plan = planBackup(source, previous?.items ?? [], 0, MAX_BYTES);
+  const knownObjects = new Set(blobs.map(b => b.pathname));
+  let reservedBytes = totalStored;
   const items = new Array(source.length);
   const newFiles = [];
   for (let i=0; i<plan.files.length; i++) {
@@ -109,7 +112,12 @@ async function runBackup() {
       const keyHash=createHash('sha256').update(file.bucket+'\u0000'+file.path).digest('hex');
       const blobPath=PREFIX+'objects/'+keyHash+'/'+sha256;
       // If an earlier interrupted run uploaded it, use that immutable content object.
-      if (!blobs.some(b => b.pathname===blobPath)) {
+      if (!knownObjects.has(blobPath)) {
+        // Reserve storage before parallel PUTs. Headroom includes the JSON manifest.
+        if (reservedBytes + bytes.length + 1024 * 1024 > MAX_BYTES)
+          throw new Error('Capacity guard reached before upload');
+        reservedBytes += bytes.length;
+        knownObjects.add(blobPath);
         await put(blobPath, bytes, {access:'private', addRandomSuffix:false, contentType:'application/octet-stream'});
       }
       items[at]={...file,blobPath,sha256};
