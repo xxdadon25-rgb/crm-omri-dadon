@@ -82,3 +82,12 @@ NOT VERIFIED. No backup automation has been activated. Do not mark the system as
 - Production `ENABLE_STORAGE_BACKUP=false`; new 100-file batching has NOT been exercised against the full 954-file dataset. Cron exists ONLY in the unmerged recovery branch. No operational daily backup is active.
 - Note: at 100 new uploads per day, the initial 954-file copy would take at least 10 daily runs if activated without manual extra runs; do not represent this as a completed day-one backup.
 - Need an explicit inventory/recovery audit of every Blob object and an isolated database restore test before enabling unattended operation. Storage quota and operations costs must be bounded externally as well as in code.
+
+## 2026-12-04 stage 8 — LIVE 20-image batch verification PASSED
+- A temporary PREVIEW-only endpoint `api/backup-batch-smoke.js` read 20 source product images (max 16KiB each), uploaded exactly 20 files to private Vercel Blob and retrieved each uploaded object to compare its SHA-256 checksum.
+- HTTP response: `{"ok":true,"complete":true,"verified":20,"uploaded":20,"bytes":259751,"source_modified":false}` at approximately 2026-12-03 22:31 UTC.
+- Alongside the earlier 3,612-byte single-image smoke test, **21 different test transfers/readbacks succeeded**. This is NOT a complete snapshot of the source project, nor a complete 21-file restore by original name/path.
+- Turned `BACKUP_BATCH_PREVIEW=false` after completion and deleted the temporary test endpoint from the branch. Immutable historical deployments may continue serving the removed code until cutoff 2026-12-04 01:30 UTC; route also has source-only and per-batch size/number restrictions.
+- Blob management metadata is eventually consistent: immediately after test it listed 20 objects/252023 bytes, whereas the route had verified 20 new images/259751 bytes plus earlier smoke image; do not conflate delayed management statistics with source-of-truth SDK readback.
+- Production `ENABLE_STORAGE_BACKUP=false` remains disabled, and 954-file complete backup was not executed.
+- Next: implement full durable snapshot manifest (including original bucket/path), isolated restore verification, exact cost checks and independent full database export.
