@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planBackup, verifyManifest } from './backup-policy.mjs';
+import { planBackup, verifyManifest, makeUploadQuota } from './backup-policy.mjs';
 const hash = 'a'.repeat(64);
 const old = {bucket:'product-images',path:'1.png',bytes:8,modified:'time1',blobPath:'quickstock-backup/objects/a',sha256:hash};
 test('unchanged files reuse an existing verified blob reference', () => {
@@ -24,4 +24,25 @@ test('invalid manifest is rejected',()=>{
 });
 test('complete manifest is accepted',()=>{
   assert.equal(verifyManifest({version:1,count:1,bytes:8,items:[old]}),true);
+});
+
+test('reuses a previously copied object after interrupted run', () => {
+  const quota = makeUploadQuota([{pathname:'object-a',size:30}], 100, 10);
+  assert.equal(quota.reserve('object-a',30),false);
+  assert.equal(quota.reserve('object-b',40),true);
+  assert.equal(quota.used(),70);
+});
+test('rejects object key collisions with differing sizes', () => {
+  const quota = makeUploadQuota([{pathname:'object-a',size:30}], 100, 10);
+  assert.throws(() => quota.reserve('object-a',31), /unexpected size/);
+});
+test('guards capacity before copying the new blob', () => {
+  const quota = makeUploadQuota([{pathname:'object-a',size:70}], 100, 10);
+  assert.throws(() => quota.reserve('object-b',21), /Capacity/);
+});
+test('reserves storage even with concurrent upload calls', async () => {
+  const quota = makeUploadQuota([], 100, 10);
+  const result = await Promise.allSettled([Promise.resolve().then(()=>quota.reserve('a',50)),Promise.resolve().then(()=>quota.reserve('b',50))]);
+  assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(result.filter(x=>x.status==='rejected').length,1);
 });
