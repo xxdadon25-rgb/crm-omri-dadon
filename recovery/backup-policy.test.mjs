@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planBackup, verifyManifest, makeUploadQuota, reusableSnapshotEntries } from './backup-policy.mjs';
+import { planBackup, verifyManifest, makeUploadQuota, reusableSnapshotEntries, newestCompleteManifestBlob } from './backup-policy.mjs';
 const hash = 'a'.repeat(64);
 const old = {bucket:'product-images',path:'1.png',bytes:8,modified:'time1',blobPath:'quickstock-backup/objects/a',sha256:hash};
 test('unchanged files reuse an existing verified blob reference', () => {
@@ -66,4 +66,19 @@ test('a truncated backup file must be recopied', () => {
 test('reusability requires a valid original checksum', () => {
   const safe = reusableSnapshotEntries([{...old,sha256:'x'}], [{pathname:old.blobPath,size:old.bytes}]);
   assert.equal(safe.length, 0);
+});
+
+test('chooses most recently uploaded snapshot, not misleading alphabetical filename', () => {
+ const files=[
+  {pathname:'quickstock-backup/manifests/initial-2026-12-04.json',uploadedAt:'2026-12-04T00:00:00Z'},
+  {pathname:'quickstock-backup/manifests/2026-12-05T03-15-00-000Z.json',uploadedAt:'2026-12-05T03:15:00Z'},
+  {pathname:'quickstock-backup/partial-manifests/other.json',uploadedAt:'2026-12-06T00:00:00Z'}
+ ];
+ assert.equal(newestCompleteManifestBlob(files).pathname,files[1].pathname);
+});
+test('fails closed if manifest timestamp is missing',()=>{
+ assert.throws(()=>newestCompleteManifestBlob([{pathname:'quickstock-backup/manifests/a.json'}]),/time unavailable/);
+});
+test('handles no committed snapshots',()=>{
+ assert.equal(newestCompleteManifestBlob([{pathname:'quickstock-backup/partial-manifests/x.json'}]),null);
 });
