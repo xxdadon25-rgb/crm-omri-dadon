@@ -74,3 +74,17 @@ export function reusableSnapshotEntries(previousItems, storedBlobs) {
     /^[a-f0-9]{64}$/.test(item.sha256 ?? '')
   );
 }
+
+export function newestCompleteManifestBlob(blobs) {
+  const manifests = blobs.filter(x => typeof x.pathname==='string'
+    && /^quickstock-backup\\/manifests\\/[^/]+\\.json$/.test(x.pathname));
+  if (manifests.length===0) return null;
+  const dated=manifests.map(x => {
+    const stamp=x.uploadedAt ?? x.uploaded_at ?? x.createdAt;
+    const ms=new Date(stamp).getTime();
+    if(!Number.isFinite(ms)) throw new Error('Manifest upload time unavailable; cannot choose newest safely');
+    return {blob:x,ms};
+  });
+  dated.sort((a,b)=>b.ms-a.ms);
+  return dated[0].blob;
+}
