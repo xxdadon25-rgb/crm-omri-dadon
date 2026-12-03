@@ -357,7 +357,7 @@ export default function Reports() {
       "סיכום מכירות",
       ["מטריקה", "ערך"],
       [
-        ["סך הכל מכירות", `₪${profitability.totalSales.toLocaleString()}`],
+        ["סך הכל מכירות", profitability.totalSales == null ? "ממתין להבהרה" : `₪${profitability.totalSales.toLocaleString()}`],
         ["מכירות היום", `₪${salesToday.toLocaleString()}`],
         ["מכירות החודש", `₪${salesMonth.toLocaleString()}`],
         ["מכירות השנה", `₪${salesYear.toLocaleString()}`],
@@ -544,7 +544,9 @@ export default function Reports() {
         {/* Profitability Section */}
         <div style={{ padding: "25px 30px", borderTop: "2px solid #f0f0f0", background: "#fafafa" }}>
           <h2 style={{ fontSize: "16px", fontWeight: "bold", marginBottom: "15px", color: "#1a1a1a" }}>💰 רווחיות גולמית מחשבוניות</h2>
-          {profitability.totalSales === 0 ? (
+          {profitability.totalSales == null ? (
+            <p style={{ fontSize: "12px", color: "#999", textAlign: "center", padding: "20px", background: "#fff", borderRadius: "6px" }}>הרווחיות ממתינה להבהרה — חסרים נתוני עלות מאומתים</p>
+          ) : profitability.totalSales === 0 ? (
             <p style={{ fontSize: "12px", color: "#999", textAlign: "center", padding: "20px", background: "#fff", borderRadius: "6px" }}>אין נתונים לתקופה שנבחרה</p>
           ) : (
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11px", background: "#fff" }}>
@@ -841,7 +843,7 @@ export default function Reports() {
             {/* OLD: <p className="text-xs text-muted-foreground mb-2">מכירה כוללת</p> */}
             <p style={{ fontSize: 11, color: "#B2B0B1", margin: "0 0 6px", fontFamily: "'Heebo', sans-serif" }}>מכירה כוללת</p>
             {/* OLD: <p className="text-2xl font-bold">{formatCurrency(profitability.totalSales)}</p> */}
-            <p style={{ fontSize: 20, fontWeight: 700, color: "#120F1C", margin: 0, fontFamily: "'Heebo', sans-serif" }}>{formatCurrency(profitability.totalSales)}</p>
+            <p style={{ fontSize: 20, fontWeight: 700, color: "#120F1C", margin: 0, fontFamily: "'Heebo', sans-serif" }}>{profitability.totalSales == null ? "ממתין להבהרה" : formatCurrency(profitability.totalSales)}</p>
           </div>
           <div className="heillo-card" style={{ padding: 20 }}>
             <p style={{ fontSize: 11, color: "#B2B0B1", margin: "0 0 6px", fontFamily: "'Heebo', sans-serif" }}>עלות כוללת</p>
