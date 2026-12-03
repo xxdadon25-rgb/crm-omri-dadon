@@ -35,7 +35,7 @@ export default function DebtSummary() {
   });
   // Credit notes are needed to compute a debt at all: an invoice credited by
   // 200 of 1,000 owes 800, and that cannot be read off the invoice row.
-  const { data: creditNotes = [] } = useQuery({
+  const { data: creditNotes = [], isLoading: loadingCreditNotes, isError: creditNotesError } = useQuery({
     queryKey: ["credit_notes"],
     queryFn: () => base44.entities.CreditNote.list(),
     staleTime: 60_000,
@@ -87,7 +87,7 @@ export default function DebtSummary() {
 
   // Auto-block/unblock based on debt threshold, runs once per load when data is ready
   useEffect(() => {
-    if (loadingCustomers || loadingInvoices || syncedRef.current) return;
+    if (loadingCustomers || loadingInvoices || loadingCreditNotes || creditNotesError || syncedRef.current) return;
     if (customers.length === 0) return;
     syncedRef.current = true;
 
@@ -110,13 +110,13 @@ export default function DebtSummary() {
         queryClient.invalidateQueries({ queryKey: ["customers"] });
       });
     }
-  }, [loadingCustomers, loadingInvoices, customers, rows]);
+  }, [loadingCustomers, loadingInvoices, loadingCreditNotes, creditNotesError, canBlock, customers, rows, queryClient]);
 
   const grandTotal = rows.reduce((s, r) => s + r.totalDebt, 0);
   // Shown beside the debt, never subtracted from it: a customer who owes 1,000
   // on one invoice and is owed 1,000 on another is not a customer at zero.
   const grandRefundDue = rows.reduce((s, r) => s + (r.refundDue || 0), 0);
-  const loading = loadingCustomers || loadingInvoices;
+  const loading = loadingCustomers || loadingInvoices || loadingCreditNotes;
 
   const [selectedId, setSelectedId] = useState(null);
   const [sidebarSearch, setSidebarSearch] = useState("");
@@ -438,7 +438,8 @@ export default function DebtSummary() {
                       </thead>
                       <tbody>
                         {selectedInvoices.map((inv, i) => {
-                          const remaining = (inv.total || 0) - (inv.paid_amount || 0);
+                          const position = invoicePosition(inv, creditNotes);
+                           const remaining = position.outstandingAg / 100;
                           const isChecked = selectedInvoiceIds.has(inv.id);
                           return (
                             <tr key={inv.id} className="heillo-table-row"
@@ -449,8 +450,8 @@ export default function DebtSummary() {
                               <td style={{ padding: "14px 20px", fontWeight: 600, fontSize: 13, color: DARK }}>#{displayInvoiceNumber(inv)}</td>
                               <td style={{ padding: "14px 20px", fontSize: 13, color: MUTED }}>{inv.date?.slice(0, 10).split("-").reverse().join("/") || "—"}</td>
                               <td style={{ padding: "14px 20px", fontSize: 13, color: DARK }}>{fmtILS(inv.total)}</td>
-                              <td style={{ padding: "14px 20px", fontSize: 13, color: "#16a34a", fontWeight: 500 }}>{fmtILS(inv.paid_amount)}</td>
-                              <td style={{ padding: "14px 20px", fontSize: 13, fontWeight: 700, color: ACCENT }}>{fmtILS(remaining)}</td>
+                              <td style={{ padding: "14px 20px", fontSize: 13, color: "#16a34a", fontWeight: 500 }}>{fmtILS(position.paidAg / 100)}</td>
+                              <td style={{ padding: "14px 20px", fontSize: 13, fontWeight: 700, color: ACCENT }}>{fmtILS(remaining)}{position.creditedAg > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: MUTED }}>לאחר זיכוי {fmtILS(position.creditedAg / 100)}</div>}</td>
                               <td style={{ padding: "14px 20px" }}>
                                 <span className={`heillo-badge ${getPaymentStatusColor(inv.payment_status)}`}>{inv.payment_status}</span>
                               </td>
