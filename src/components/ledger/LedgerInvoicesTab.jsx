@@ -115,7 +115,7 @@ export default function LedgerInvoicesTab({ invoices, loading, onPreview, busine
                       : (pos.netReceivableAg > 0 ? "ממתין לתשלום" : null);
                     if (creditLabel) {
                       return (
-                        <div className="flex flex-col items-start gap-1">
+                        <div dir="rtl" className="flex flex-col items-start gap-1 text-right">
                           <Badge className={getPaymentStatusColor("זוכה")}
                             title={`זוכה ₪${(pos.creditedAg / 100).toLocaleString()} מתוך ₪${(pos.totalAg / 100).toLocaleString()} · נותר ₪${(pos.outstandingAg / 100).toLocaleString()}`}>
                             {creditLabel}
