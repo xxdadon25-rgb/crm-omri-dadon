@@ -5,6 +5,8 @@ on:
     paths:
       - 'recovery/backup-policy.mjs'
       - 'recovery/backup-policy.test.mjs'
+      - 'recovery/restore-validator.mjs'
+      - 'recovery/restore-validator.test.mjs'
       - '.github/workflows/recovery-tests.yml'
   workflow_dispatch:
 
@@ -25,4 +27,4 @@ jobs:
         with:
           node-version: '22'
       - name: Validate recovery policy
-        run: node --test recovery/backup-policy.test.mjs
+        run: node --test recovery/backup-policy.test.mjs recovery/restore-validator.test.mjs
