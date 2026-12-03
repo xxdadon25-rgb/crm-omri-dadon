@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { list, get, put } from '@vercel/blob';
 import { createClient } from '@supabase/supabase-js';
-import { planBackup, verifyManifest, makeUploadQuota, reusableSnapshotEntries } from '../recovery/backup-policy.mjs';
+import { planBackup, verifyManifest, makeUploadQuota, reusableSnapshotEntries, newestCompleteManifestBlob } from '../recovery/backup-policy.mjs';
 
 const BUCKETS = ['delivery-documents', 'expense-attachments', 'payment-attachments',
   'payment-receipts', 'product-images', 'supplier-quotes'];
@@ -39,10 +39,10 @@ async function allBlobs(prefix) {
 
 async function readManifest(blob) {
   if (!blob) return null;
-  const result = await get(blob.url, { access: 'private' });
+  const result = await get(blob.pathname, { access: 'private', useCache: false });
   if (!result?.stream) throw new Error('Cannot read previous manifest');
   const data = await new Response(result.stream).json();
-  if (data.version !== 1 || !Array.isArray(data.items)) throw new Error('Invalid manifest');
+  if (data.version !== 1 || data.complete !== true || !Array.isArray(data.items)) throw new Error('Invalid complete manifest');
   return data;
 }
 
@@ -85,9 +85,7 @@ async function runBackup() {
   const [stored, source] = await Promise.all([allBlobs(''), listSource(supabase)]);
   const blobs = stored.filter(b => b.pathname.startsWith(PREFIX));
   const totalStored = stored.reduce((n, b) => n + Number(b.size || 0), 0);
-  const manifests = blobs.filter(b => b.pathname.startsWith(PREFIX+'manifests/') && b.pathname.endsWith('.json'))
-    .sort((a,b)=>a.pathname.localeCompare(b.pathname));
-  const previous = await readManifest(manifests.at(-1));
+  const previous = await readManifest(newestCompleteManifestBlob(blobs));
   if (previous) verifyManifest(previous);
   // A partial previous run can already contain new objects. Use actual per-put accounting below.
   const availablePrevious = reusableSnapshotEntries(previous?.items ?? [], blobs);
@@ -120,6 +118,11 @@ async function runBackup() {
       if (quota.reserve(blobPath, bytes.length)) {
         uploaded++;
         await put(blobPath, bytes, {access:'private', addRandomSuffix:false, contentType:'application/octet-stream'});
+        const check=await get(blobPath,{access:'private',useCache:false});
+        if(!check?.stream) throw new Error('Uploaded file is unavailable');
+        const restored=Buffer.from(await new Response(check.stream).arrayBuffer());
+        if(restored.length!==bytes.length || createHash('sha256').update(restored).digest('hex')!==sha256)
+          throw new Error('Uploaded file SHA256 verification failed');
       }
       items[at]={...file,blobPath,sha256};
     }
@@ -130,7 +133,7 @@ async function runBackup() {
       sourceCount:source.length, note:'Partial upload: no complete snapshot published'};
   }
   const stamp=new Date().toISOString().replace(/[:.]/g,'-');
-  const manifest={version:1, createdAt:new Date().toISOString(), sourceProject:'nzmpxacaovhtmyvhtjtb',
+  const manifest={version:1, complete:true, createdAt:new Date().toISOString(), sourceProject:'nzmpxacaovhtmyvhtjtb',
     items, count:items.length, bytes:items.reduce((x,i)=>x+i.bytes,0)};
   verifyManifest(manifest);
   // Fail closed if the live source changed while copying; do not publish an inconsistent snapshot.
@@ -146,10 +149,17 @@ async function runBackup() {
   const manifestBytes=Buffer.byteLength(JSON.stringify(manifest));
   if(actualBlobs.reduce((n,b)=>n+Number(b.size||0),0)+manifestBytes>MAX_BYTES)
     throw new Error('Storage threshold exceeded; snapshot not committed');
-  await put(PREFIX+'manifests/'+stamp+'.json', JSON.stringify(manifest),
+  const manifestPath=PREFIX+'manifests/'+stamp+'.json';
+  await put(manifestPath, JSON.stringify(manifest),
     {access:'private',addRandomSuffix:false,contentType:'application/json'});
+  const copiedManifest=await get(manifestPath,{access:'private',useCache:false});
+  if(!copiedManifest?.stream) throw new Error('Committed manifest is unreadable');
+  const verified=await new Response(copiedManifest.stream).json();
+  verifyManifest(verified);
+  if(verified.complete!==true || verified.count!==manifest.count)
+    throw new Error('Committed manifest failed readback verification');
   return {count:items.length,changed:newFiles.length,bytes:manifest.bytes,
-    snapshot:stamp, warning:'No restore validation yet'};
+    snapshot:stamp, warning:'Full-project restore not tested; per-file new uploads and manifest read-back verified'};
 }
 
 export default async function handler(req,res) {
