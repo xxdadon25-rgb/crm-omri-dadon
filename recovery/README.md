@@ -91,3 +91,14 @@ NOT VERIFIED. No backup automation has been activated. Do not mark the system as
 - Blob management metadata is eventually consistent: immediately after test it listed 20 objects/252023 bytes, whereas the route had verified 20 new images/259751 bytes plus earlier smoke image; do not conflate delayed management statistics with source-of-truth SDK readback.
 - Production `ENABLE_STORAGE_BACKUP=false` remains disabled, and 954-file complete backup was not executed.
 - Next: implement full durable snapshot manifest (including original bucket/path), isolated restore verification, exact cost checks and independent full database export.
+
+## 2026-12-04 stage 9 — 100 real objects and private PARTIAL restore inventory
+- Read-only source count revalidated: **954** objects totaling **336621673 bytes**.
+- Preview-only migration route uploaded and read-back-verified additional batches: 23, 20, 17, 20, taking `quickstock-backup/objects/` from 20 to **100** objects. Each result included `sourceCount:954`, `verified` = `uploaded`, and `completeSnapshot:false`.
+- A separate legacy `quickstock-smoke-test/` image was also copied previously (not part of the 100-path inventory).
+- Verified Vercel Blob Hobby includes 1 GB/month storage and 2000 advanced operations/month. Hobby blocks excess usage rather than automatically billing overage, but the storage service can become unavailable at the limit.
+- Created private **PARTIAL** manifest at `quickstock-backup/partial-manifests/2026-12-04-first-100.json`; source inventory scan mapped **all 100** backup objects to original bucket/path, object size and SHA-256. Manifest is 38,772 bytes, `version:1`, `complete:false`, `kind:partial-inventory`, and `sourceCount:954`.
+- HTTP response: `{"ok":true,"complete":false,"sourceCount":954,"mapped":100,"originalPathsSaved":true,"manifestBytes":38772}`. The manifest is not in the location the production code scans for completed daily snapshots.
+- Disabled `RECOVERY_MIGRATION_PREVIEW` and `RECOVERY_MANIFEST_PREVIEW` and deleted both temporary handlers from recovery branch. Historical preview deploy URLs can still contain removed functions, but are hard-expired and bounded.
+- Production `ENABLE_STORAGE_BACKUP=false`; automatic daily backup NOT active. **854 source files are not yet in the private full backup; database independent export also NOT done**.
+- No production CRM changes and no new billing plan or purchases were made.
