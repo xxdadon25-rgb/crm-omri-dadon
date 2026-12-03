@@ -40,3 +40,10 @@ NOT VERIFIED. No backup automation has been activated. Do not mark the system as
 - Validate the Hobby execution-time allowance and monthly advanced-operation limits; do not presume zero charges.
 - Use Vercel-provided OIDC for Blob; never add a static read-write token to public repo. Supabase read credentials must stay on server.
 - An independent full database export remains necessary to survive total loss of the Supabase project.
+
+## 2026-12-03 stage 3 - validation
+- Added pure `recovery/backup-policy.mjs` and `recovery/backup-policy.test.mjs`, wired the policy into the disabled API handler.
+- Ran `node --test recovery/backup-policy.test.mjs` on an isolated local copy: **6 tests passed**. These verify only quota planning and manifest validation; they do **not** prove uploads, scheduled execution, or recovery.
+- Verified Vercel production has the connected `BLOB_STORE_ID` and Supabase connection settings. `CRON_SECRET` and `ENABLE_STORAGE_BACKUP` are **not configured**, so the handler must remain disabled.
+- Dependency `@vercel/blob` is NOT installed in the project package manifest/lockfile. Do not deploy until dependency, lockfile, build, protected cron authorization, retry, retention, and isolated restore are completed.
+- Continue to treat 1GB Hobby quota, 2k advanced operation allowance, request runtime, and database-export independence as blockers for a FULL recoverable solution without unexpected charges.
