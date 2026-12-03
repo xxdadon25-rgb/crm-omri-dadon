@@ -306,8 +306,7 @@ export default function CustomerLedger() {
     // Avoid raw invoice.total - paid_amount: that ignores issued credit notes.
     const balances = customerPosition(
       allInvoices,
-      creditNotes.filter(cn => cn.customer_id === selectedCustomerId),
-      payments.filter(p => p.customer_id === selectedCustomerId && p.status === "אושר")
+      creditNotes.filter(cn => cn.customer_id === selectedCustomerId)
     );
     const totalPaid = balances.perInvoice.reduce((sum, x) => sum + x.position.paidAg / 100, 0);
     const totalOutstanding = balances.debt;
@@ -336,7 +335,7 @@ export default function CustomerLedger() {
       openDocs,
       lastActivity,
     };
-  }, [selectedCustomerId, orders, quotes, invoices, payments, creditNotes]);
+  }, [selectedCustomerId, orders, quotes, invoices, creditNotes]);
 
   const handleSelectCustomer = (id) => {
     setSelectedCustomerId(id);
