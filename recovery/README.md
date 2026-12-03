@@ -1,0 +1,31 @@
+# QuickStock disaster-recovery preparation (NOT activated)
+
+## Verified 2026-12-03
+- Production Supabase project: `nzmpxacaovhtmyvhtjtb` (Pro).
+- Supabase daily database backups exist in the dashboard; retain last 7 days. They **do not** contain Storage object bytes; deleting the Supabase project also removes its own database backups.
+- Six Storage buckets, 954 objects, 336,621,673 bytes (~321 MiB) at inspection.
+- Production UI: Vercel project `crm-omri-dadon`, domains `adstock.co.il` and `www.adstock.co.il`.
+- Source code: GitHub repository `xxdadon25-rgb/crm-omri-dadon` (PUBLIC). Do NOT commit client data, backups, tokens, environment files or keys to it.
+- Supabase currently has 17 active Edge Functions; these plus auth settings, environment variables, and deployment configuration require a documented recovery path.
+
+## Prepared
+- `recovery/export_storage.py`: read-only export of six current Storage buckets to a local ZIP with SHA-256 hashes in a manifest. No production modification. This script is **not** a scheduled backup, has **not** been run against production, and its restore has **not** been verified.
+- It needs `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` supplied securely at execution. Never put these in source code or logs.
+- Example local invocation (with credentials already set via an approved secret manager):
+  `python3 recovery/export_storage.py private-backup.zip`
+- Treat the ZIP as sensitive. Encrypt it before any remote upload. Never upload unencrypted ZIPs to GitHub or expose them publicly.
+
+## Remaining blockers for full automated disaster recovery
+1. Choose a **private, independent** backup destination with at least 7 days' capacity, confirm actual billing limits; do not use the public source repository as a data destination.
+2. Provision least-privilege access to the destination and a secure source credential. Existing read-only connectors do not provide a supported GitHub Actions secret-write operation.
+3. Perform separate database export (e.g., `pg_dump` with a secure database connection) **in addition** to Supabase's built-in physical backups. A full project loss deletes Supabase's internal backups.
+4. Capture current Edge Function source (all 17), auth/project settings, migrations, domain/DNS, and Vercel configuration without exporting secrets to a public repo.
+5. Schedule, encrypt, validate archive checksums and counts, alert on failure; apply bounded retention that stays within approved cost.
+6. Test **isolated** restore of the database, all six buckets, auth users, Edge Functions, application configuration, and cross-links. Do not restore over production as a test.
+7. Document step-by-step access and recovery instructions that the owner can use if the entire production project is unavailable.
+
+## Cost safety
+GitHub Actions artifacts on a typical GitHub Free account include 500 MB storage. Seven daily copies of today's 321 MiB Storage data alone could consume >2.1 GiB before database exports. Do not activate a daily artifact workflow without verified storage budget, billing policy, encryption and access control.
+
+## Restore verification status
+NOT VERIFIED. No backup automation has been activated. Do not mark the system as disaster-recovery ready.
