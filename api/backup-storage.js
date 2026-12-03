@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { list, get, put } from '@vercel/blob';
 import { createClient } from '@supabase/supabase-js';
+import { planBackup, verifyManifest } from '../recovery/backup-policy.mjs';
 
 const BUCKETS = ['delivery-documents', 'expense-attachments', 'payment-attachments',
   'payment-receipts', 'product-images', 'supplier-quotes'];
@@ -84,20 +85,15 @@ async function runBackup() {
   const manifests = blobs.filter(b => b.pathname.startsWith(PREFIX+'manifests/'))
     .sort((a,b)=>a.pathname.localeCompare(b.pathname));
   const previous = await readManifest(manifests.at(-1));
-  const before = new Map((previous?.items ?? []).map(i => [i.bucket+'\u0000'+i.path, i]));
+  const plan = planBackup(source, previous?.items ?? [], totalStored, MAX_BYTES);
   const items = new Array(source.length);
-  const newFiles = []; let anticipated = 0;
-  for(let i=0; i<source.length; i++) {
-    const file=source[i], old=before.get(file.bucket+'\u0000'+file.path);
-    if(old && old.bytes === file.bytes && old.modified === file.modified && old.blobPath) {
-      items[i]={...file,blobPath:old.blobPath,sha256:old.sha256};
-    } else {
-      anticipated += file.bytes;
-      newFiles.push(i);
-    }
+  const newFiles = [];
+  for (let i=0; i<plan.files.length; i++) {
+    if (plan.files[i].reused)
+      items[i] = {...source[i], blobPath: plan.files[i].previous.blobPath,
+        sha256: plan.files[i].previous.sha256};
+    else newFiles.push(i);
   }
-  if(totalStored + anticipated > MAX_BYTES)
-    throw new Error('Capacity guard: source changes would exceed conservative Blob usage budget');
   // In-flight copies are limited. A failed copy prevents the new manifest from publishing.
   let index=0;
   async function worker() {
@@ -123,6 +119,7 @@ async function runBackup() {
   const stamp=new Date().toISOString().replace(/[:.]/g,'-');
   const manifest={version:1, createdAt:new Date().toISOString(), sourceProject:'nzmpxacaovhtmyvhtjtb',
     items, count:items.length, bytes:items.reduce((x,i)=>x+i.bytes,0)};
+  verifyManifest(manifest);
   // Check the actual object listing again before committing to catch unusual cost growth.
   const actualBlobs=await allBlobs(PREFIX);
   if(actualBlobs.reduce((n,b)=>n+Number(b.size||0),0)>MAX_BYTES)
