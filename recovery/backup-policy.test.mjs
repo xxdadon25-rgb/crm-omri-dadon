@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planBackup, verifyManifest, makeUploadQuota } from './backup-policy.mjs';
+import { planBackup, verifyManifest, makeUploadQuota, reusableSnapshotEntries } from './backup-policy.mjs';
 const hash = 'a'.repeat(64);
 const old = {bucket:'product-images',path:'1.png',bytes:8,modified:'time1',blobPath:'quickstock-backup/objects/a',sha256:hash};
 test('unchanged files reuse an existing verified blob reference', () => {
@@ -45,4 +45,25 @@ test('reserves storage even with concurrent upload calls', async () => {
   const result = await Promise.allSettled([Promise.resolve().then(()=>quota.reserve('a',50)),Promise.resolve().then(()=>quota.reserve('b',50))]);
   assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
   assert.equal(result.filter(x=>x.status==='rejected').length,1);
+});
+
+test('a missing previously backed-up object is not reused', () => {
+  const safe = reusableSnapshotEntries([old], []);
+  assert.equal(safe.length, 0);
+  const plan = planBackup([old], safe, 0, 100);
+  assert.equal(plan.toCopy.length, 1);
+});
+test('an unchanged previous object is reusable when Blob really has it', () => {
+  const safe = reusableSnapshotEntries([old], [{pathname:old.blobPath,size:old.bytes}]);
+  assert.equal(safe.length, 1);
+  const plan = planBackup([old], safe, 0, 100);
+  assert.equal(plan.toCopy.length, 0);
+});
+test('a truncated backup file must be recopied', () => {
+  const safe = reusableSnapshotEntries([old], [{pathname:old.blobPath,size:old.bytes-1}]);
+  assert.equal(safe.length, 0);
+});
+test('reusability requires a valid original checksum', () => {
+  const safe = reusableSnapshotEntries([{...old,sha256:'x'}], [{pathname:old.blobPath,size:old.bytes}]);
+  assert.equal(safe.length, 0);
 });
