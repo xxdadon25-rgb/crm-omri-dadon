@@ -55,3 +55,13 @@ NOT VERIFIED. No backup automation has been activated. Do not mark the system as
 - The export handler exists only on the non-production branch; application dependency and lockfile are not updated, so it cannot safely be deployed yet.
 - Do not flip feature flag until the project builds with the Blob SDK, source access is validated, 954-object initial copy successfully completes, cost limits are confirmed, and an isolated restore is successful.
 - Still no independent full database dump; therefore disaster recovery for total Supabase-project loss remains incomplete.
+
+## 2026-12-04 stage 5: isolated one-file test is DEPLOYED, NOT EXECUTED
+- Confirmed Blob store connected to production **and preview**; existing data size 0 bytes.
+- Read-only SQL inventory: 954 source files; 264 product images in the 1..64KiB band.
+- Added `api/backup-smoke.js` to the isolated branch, guarded by `VERCEL_ENV === 'preview'`, `BACKUP_SMOKE_ENABLED=true` and a sensitive bearer token (`BACKUP_SMOKE_SECRET`, preview-only). Does not alter Supabase, copies **only one** small product image to private Blob, reads it back and checks SHA-256; no file path or content returned.
+- Created Preview-only test env vars and confirmed preview deployment `dpl_2ddD4N1PHegigDFp7QV1FgniKWco` reached READY.
+- **Important:** No authenticated POST has been sent to the smoke endpoint. It is not an executed end-to-end test and it did not create an object.
+- The tools for this session do not expose an authenticated HTTP POST against this SSO-protected Preview deployment, so DO NOT claim a successful copy.
+- Production `ENABLE_STORAGE_BACKUP` remains false. The production customer-facing deployment has not been changed.
+- Clean up preview test environment and test object once tested; do not expose private credentials in URLs, logs, issues or public GitHub.
