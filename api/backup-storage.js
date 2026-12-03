@@ -82,9 +82,10 @@ async function runBackup() {
     { auth: { persistSession: false, autoRefreshToken: false } });
   const [blobs, source] = await Promise.all([allBlobs(PREFIX), listSource(supabase)]);
   const totalStored = blobs.reduce((n, b) => n + Number(b.size || 0), 0);
-  const manifests = blobs.filter(b => b.pathname.startsWith(PREFIX+'manifests/'))
+  const manifests = blobs.filter(b => b.pathname.startsWith(PREFIX+'manifests/') && b.pathname.endsWith('.json'))
     .sort((a,b)=>a.pathname.localeCompare(b.pathname));
   const previous = await readManifest(manifests.at(-1));
+  if (previous) verifyManifest(previous);
   const plan = planBackup(source, previous?.items ?? [], totalStored, MAX_BYTES);
   const items = new Array(source.length);
   const newFiles = [];
@@ -122,7 +123,8 @@ async function runBackup() {
   verifyManifest(manifest);
   // Check the actual object listing again before committing to catch unusual cost growth.
   const actualBlobs=await allBlobs(PREFIX);
-  if(actualBlobs.reduce((n,b)=>n+Number(b.size||0),0)>MAX_BYTES)
+  const manifestBytes=Buffer.byteLength(JSON.stringify(manifest));
+  if(actualBlobs.reduce((n,b)=>n+Number(b.size||0),0)+manifestBytes>MAX_BYTES)
     throw new Error('Storage threshold exceeded; snapshot not committed');
   await put(PREFIX+'manifests/'+stamp+'.json', JSON.stringify(manifest),
     {access:'private',addRandomSuffix:false,contentType:'application/json'});
