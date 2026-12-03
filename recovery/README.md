@@ -65,3 +65,12 @@ NOT VERIFIED. No backup automation has been activated. Do not mark the system as
 - The tools for this session do not expose an authenticated HTTP POST against this SSO-protected Preview deployment, so DO NOT claim a successful copy.
 - Production `ENABLE_STORAGE_BACKUP` remains false. The production customer-facing deployment has not been changed.
 - Clean up preview test environment and test object once tested; do not expose private credentials in URLs, logs, issues or public GitHub.
+
+## 2026-12-04 stage 6 — REAL one-file private backup verification PASSED
+- Deployed read-only Preview preflight. Vercel privileged fetch returned HTTP 200 with `source_read:true` and `private_blob_list:true`. This proves both remote read connections actually work, not just a successful build.
+- A temporary Preview-only, time-limited 1-file smoke route copied **one 3,612-byte product image** from Supabase Storage to the private Vercel Blob store and immediately read it back. Vercel privileged fetch returned `{"ok":true,"verified":true,"files":1,"bytes":3612,"source_modified":false}`. Source content was unchanged.
+- A second invocation returned `{"ok":true,"already_done":true,"objects":1,"bytes":3612}` confirming the Blob object exists and subsequent calls do not reupload it.
+- Store metrics from Vercel management API lagged behind real Blob list result (API still reported 0). Treat actual SDK listing/readback as proof; do not claim all 954 objects copied.
+- After success, set Preview-only `BACKUP_SMOKE_ENABLED=false` and removed temporary GET route from the active development branch; prior immutable Preview deployment has a hard cutoff at 2026-12-03 23:05 UTC and a one-object guard.
+- Production `ENABLE_STORAGE_BACKUP=false` remained unchanged. **No daily backup running yet.**
+- Full 954-file snapshot, independently restorable database export, and time-tested operational restoration are still required before disaster recovery can be declared complete.
