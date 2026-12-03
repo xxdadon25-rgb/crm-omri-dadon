@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { list, get, put } from '@vercel/blob';
 import { createClient } from '@supabase/supabase-js';
-import { planBackup, verifyManifest, makeUploadQuota } from '../recovery/backup-policy.mjs';
+import { planBackup, verifyManifest, makeUploadQuota, reusableSnapshotEntries } from '../recovery/backup-policy.mjs';
 
 const BUCKETS = ['delivery-documents', 'expense-attachments', 'payment-attachments',
   'payment-receipts', 'product-images', 'supplier-quotes'];
@@ -87,7 +87,8 @@ async function runBackup() {
   const previous = await readManifest(manifests.at(-1));
   if (previous) verifyManifest(previous);
   // A partial previous run can already contain new objects. Use actual per-put accounting below.
-  const plan = planBackup(source, previous?.items ?? [], 0, MAX_BYTES);
+  const availablePrevious = reusableSnapshotEntries(previous?.items ?? [], blobs);
+  const plan = planBackup(source, availablePrevious, 0, MAX_BYTES);
   const quota = makeUploadQuota(blobs, MAX_BYTES);
   const items = new Array(source.length);
   const newFiles = [];
