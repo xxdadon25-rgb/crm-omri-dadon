@@ -81,8 +81,10 @@ async function runBackup() {
   const supabase = createClient(process.env.VITE_SUPABASE_URL,
     process.env.SUPABASE_SERVICE_ROLE_KEY,
     { auth: { persistSession: false, autoRefreshToken: false } });
-  const [blobs, source] = await Promise.all([allBlobs(PREFIX), listSource(supabase)]);
-  const totalStored = blobs.reduce((n, b) => n + Number(b.size || 0), 0);
+  // Count ALL private store objects toward the budget, including prior smoke tests.
+  const [stored, source] = await Promise.all([allBlobs(''), listSource(supabase)]);
+  const blobs = stored.filter(b => b.pathname.startsWith(PREFIX));
+  const totalStored = stored.reduce((n, b) => n + Number(b.size || 0), 0);
   const manifests = blobs.filter(b => b.pathname.startsWith(PREFIX+'manifests/') && b.pathname.endsWith('.json'))
     .sort((a,b)=>a.pathname.localeCompare(b.pathname));
   const previous = await readManifest(manifests.at(-1));
@@ -90,7 +92,7 @@ async function runBackup() {
   // A partial previous run can already contain new objects. Use actual per-put accounting below.
   const availablePrevious = reusableSnapshotEntries(previous?.items ?? [], blobs);
   const plan = planBackup(source, availablePrevious, 0, MAX_BYTES);
-  const quota = makeUploadQuota(blobs, MAX_BYTES);
+  const quota = makeUploadQuota(stored, MAX_BYTES);
   const items = new Array(source.length);
   const newFiles = [];
   for (let i=0; i<plan.files.length; i++) {
@@ -140,7 +142,7 @@ async function runBackup() {
   if (fingerprint(sourceAfter) !== fingerprint(source))
     throw new Error('Source changed during backup; snapshot not committed');
   // Check the actual object listing again before committing to catch unusual cost growth.
-  const actualBlobs=await allBlobs(PREFIX);
+  const actualBlobs=await allBlobs('');
   const manifestBytes=Buffer.byteLength(JSON.stringify(manifest));
   if(actualBlobs.reduce((n,b)=>n+Number(b.size||0),0)+manifestBytes>MAX_BYTES)
     throw new Error('Storage threshold exceeded; snapshot not committed');
