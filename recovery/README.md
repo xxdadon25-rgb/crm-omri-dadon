@@ -74,3 +74,11 @@ NOT VERIFIED. No backup automation has been activated. Do not mark the system as
 - After success, set Preview-only `BACKUP_SMOKE_ENABLED=false` and removed temporary GET route from the active development branch; prior immutable Preview deployment has a hard cutoff at 2026-12-03 23:05 UTC and a one-object guard.
 - Production `ENABLE_STORAGE_BACKUP=false` remained unchanged. **No daily backup running yet.**
 - Full 954-file snapshot, independently restorable database export, and time-tested operational restoration are still required before disaster recovery can be declared complete.
+
+## 2026-12-04 stage 7 — bounded resumable backup prototype
+- Added a 100-NEW-UPLOADS-per-invocation limit; an incomplete invocation returns HTTP 202 with `complete:false`, `remaining` and `uploaded`, and deliberately does NOT publish a complete snapshot. Later invocations inspect immutable Blob object paths and resume.
+- Capacity pre-check now considers **all** objects inside this private Blob store, not just the `quickstock-backup/` prefix. The smoke test occupies 3,612 bytes.
+- Vercel storage-management API later verified 1 object and 3,612 bytes, confirming the real one-file test from stage 6.
+- Production `ENABLE_STORAGE_BACKUP=false`; new 100-file batching has NOT been exercised against the full 954-file dataset. Cron exists ONLY in the unmerged recovery branch. No operational daily backup is active.
+- Note: at 100 new uploads per day, the initial 954-file copy would take at least 10 daily runs if activated without manual extra runs; do not represent this as a completed day-one backup.
+- Need an explicit inventory/recovery audit of every Blob object and an isolated database restore test before enabling unattended operation. Storage quota and operations costs must be bounded externally as well as in code.
