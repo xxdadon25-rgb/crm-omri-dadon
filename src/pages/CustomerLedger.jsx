@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { customerPosition } from "@/lib/invoiceBalance";
 import EmptyState from "@/components/shared/EmptyState";
 import LedgerSummaryBar from "@/components/ledger/LedgerSummaryBar";
 import LedgerQuotesTab from "@/components/ledger/LedgerQuotesTab";
@@ -301,10 +302,16 @@ export default function CustomerLedger() {
     const allInvoices = invoices.filter(i => i.customer_id === selectedCustomerId);
 
     const totalRevenue = allOrders.reduce((s, o) => s + (o.total || 0), 0);
-    const totalPaid = allInvoices.reduce((s, i) => s + (i.paid_amount || 0), 0);
-    const totalOutstanding = allInvoices
-      .filter(i => i.payment_status !== "שולם")
-      .reduce((s, i) => s + ((i.total || 0) - (i.paid_amount || 0)), 0);
+    // Use the exact same confirmed-credit, payment and refund rules as DebtSummary.
+    // Avoid raw invoice.total - paid_amount: that ignores issued credit notes.
+    const balances = customerPosition(
+      allInvoices,
+      creditNotes.filter(cn => cn.customer_id === selectedCustomerId),
+      payments.filter(p => p.customer_id === selectedCustomerId && p.status === "אושר")
+    );
+    const totalPaid = balances.perInvoice.reduce((sum, x) => sum + x.position.paidAg / 100, 0);
+    const totalOutstanding = balances.debt;
+    const totalRefundDue = balances.refundDue;
 
     const openDocs =
       allQuotes.filter(q => q.status === "טיוטה" || q.status === "נשלח").length +
@@ -325,10 +332,11 @@ export default function CustomerLedger() {
       totalRevenue,
       totalPaid,
       totalOutstanding,
+      totalRefundDue,
       openDocs,
       lastActivity,
     };
-  }, [selectedCustomerId, orders, quotes, invoices]);
+  }, [selectedCustomerId, orders, quotes, invoices, payments, creditNotes]);
 
   const handleSelectCustomer = (id) => {
     setSelectedCustomerId(id);
