@@ -80,15 +80,26 @@ export default async function handler(req,res){
       byKey.set(fragments[2],blob);
     }
     let uploaded=0, verified=0, uploadedBytes=0;
-    const entries=[];
+    // Select work before parallelism so the per-run byte and upload limits are deterministic.
+    const pending=[];
+    let plannedBytes=0;
     for(const f of source){
       const key=keyFor(f);
-      let b=byKey.get(key);
-      if(b && b.size!==f.bytes)throw Error('Source file updated since initial backup; stop for review');
-      if(!b){
-        if(uploaded>=PER_RUN_MAX || uploadedBytes+f.bytes>MAX_NEW_BYTES
-          || storedBytes+uploadedBytes+f.bytes+1024*1024>MAX_STORED_BYTES
-          || Date.now()-started>MAX_DURATION_MS)break;
+      const existing=byKey.get(key);
+      if(existing){
+        if(existing.size!==f.bytes)throw Error('Source file changed after copy; stop for review');
+        continue;
+      }
+      if(pending.length>=60 || plannedBytes+f.bytes>MAX_NEW_BYTES
+        || storedBytes+plannedBytes+f.bytes+1024*1024>MAX_STORED_BYTES)break;
+      pending.push({f,key});
+      plannedBytes+=f.bytes;
+    }
+    let next=0;
+    async function worker(){
+      while(next<pending.length) {
+        if(Date.now()-started>MAX_DURATION_MS-6000)return;
+        const {f,key}=pending[next++];
         const {data,error}=await sb.storage.from(f.bucket).download(f.path);
         if(error||!data)throw Error('Source file download failed');
         const bytes=Buffer.from(await data.arrayBuffer());
@@ -97,15 +108,19 @@ export default async function handler(req,res){
         const pathname=OBJECT_PREFIX+key+'/'+sha;
         await put(pathname,bytes,{access:'private',addRandomSuffix:false,contentType:'application/octet-stream'});
         const back=await get(pathname,{access:'private',useCache:false});
-        if(!back || back.statusCode!==200 || !back.stream)throw Error('Private readback failed');
+        if(!back||back.statusCode!==200||!back.stream)throw Error('Private readback failed');
         const restored=Buffer.from(await new Response(back.stream).arrayBuffer());
-        if(restored.length!==bytes.length || createHash('sha256').update(restored).digest('hex')!==sha)
+        if(restored.length!==bytes.length||createHash('sha256').update(restored).digest('hex')!==sha)
           throw Error('SHA256 readback mismatch');
-        b={pathname,size:bytes.length};
-        byKey.set(key,b);
+        byKey.set(key,{pathname,size:bytes.length});
         uploaded++;verified++;uploadedBytes+=bytes.length;
       }
-      entries.push({...f,blobPath:b.pathname,sha256:b.pathname.split('/').at(-1)});
+    }
+    await Promise.all(Array.from({length:Math.min(5,pending.length)},()=>worker()));
+    const entries=[];
+    for(const f of source){
+      const b=byKey.get(keyFor(f));
+      if(b) entries.push({...f,blobPath:b.pathname,sha256:b.pathname.split('/').at(-1)});
     }
     const remaining=source.length-byKey.size;
     if(remaining>0)return res.status(202).json({ok:true,complete:false,sourceCount:source.length,
