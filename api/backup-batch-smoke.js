@@ -56,7 +56,7 @@ export default async function handler(req,res) {
       const raw=Buffer.from(await data.arrayBuffer());
       if(raw.length!==file.bytes) throw Error('Source size changed');
       const digest=createHash('sha256').update(raw).digest('hex');
-      const nameHash=createHash('sha256').update('product-images\\0'+file.path).digest('hex');
+      const nameHash=createHash('sha256').update('product-images'+String.fromCharCode(0)+file.path).digest('hex');
       const pathname=OBJECTS_PREFIX+nameHash+'/'+digest;
       if(!existing.has(pathname)){
         if(bytesVerified+raw.length>MAX_BATCH) throw Error('Quota guard');
