@@ -104,6 +104,7 @@ async function runBackup() {
   let uploaded=0;
   async function worker() {
     while(index<newFiles.length) {
+      if(uploaded >= MAX_UPLOADS_PER_RUN) return;
       const at=newFiles[index++], file=source[at];
       if(Date.now()-started>REQUEST_BUDGET_MS) throw new Error('Runtime budget exhausted; no snapshot committed');
       const {data,error}=await supabase.storage.from(file.bucket).download(file.path);
@@ -115,11 +116,6 @@ async function runBackup() {
       const blobPath=PREFIX+'objects/'+keyHash+'/'+sha256;
       // If an earlier interrupted run uploaded it, use that immutable content object.
       if (quota.reserve(blobPath, bytes.length)) {
-        if (uploaded >= MAX_UPLOADS_PER_RUN) {
-          // Release is not needed: the quota reservation is local to this invocation.
-          // No partial manifest is published; the next run discovers existing objects.
-          continue;
-        }
         uploaded++;
         await put(blobPath, bytes, {access:'private', addRandomSuffix:false, contentType:'application/octet-stream'});
       }
@@ -159,7 +155,7 @@ export default async function handler(req,res) {
   try {
     assertConfigured(req);
     const result=await runBackup();
-    return res.status(200).json({ok:true,...result});
+    return res.status(result.complete === false ? 202 : 200).json({ok:true,...result});
   } catch(e) {
     const status=e?.status??500;
     // Do not leak object paths, customers or credentials in HTTP responses.
