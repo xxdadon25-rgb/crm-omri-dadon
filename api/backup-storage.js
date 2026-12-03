@@ -121,6 +121,14 @@ async function runBackup() {
   const manifest={version:1, createdAt:new Date().toISOString(), sourceProject:'nzmpxacaovhtmyvhtjtb',
     items, count:items.length, bytes:items.reduce((x,i)=>x+i.bytes,0)};
   verifyManifest(manifest);
+  // Fail closed if the live source changed while copying; do not publish an inconsistent snapshot.
+  const sourceAfter = await listSource(supabase);
+  const fingerprint = arr => createHash('sha256')
+    .update(JSON.stringify(arr.map(x => [x.bucket, x.path, x.bytes, x.modified])
+      .sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))))
+    .digest('hex');
+  if (fingerprint(sourceAfter) !== fingerprint(source))
+    throw new Error('Source changed during backup; snapshot not committed');
   // Check the actual object listing again before committing to catch unusual cost growth.
   const actualBlobs=await allBlobs(PREFIX);
   const manifestBytes=Buffer.byteLength(JSON.stringify(manifest));
