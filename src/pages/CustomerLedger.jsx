@@ -141,7 +141,7 @@ export default function CustomerLedger() {
     queryFn: () => base44.entities.Payment.list("-created_date"),
   });
 
-  const { data: creditNotes = [], isLoading: loadingCreditNotes } = useQuery({
+  const { data: creditNotes = [], isLoading: loadingCreditNotes, isError: creditNotesError } = useQuery({
     queryKey: ["credit_notes"],
     queryFn: async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -492,7 +492,11 @@ export default function CustomerLedger() {
               </div>
 
               {/* ── Summary Bar ── */}
-              <LedgerSummaryBar summary={summary} />
+              {loadingInvoices || loadingCreditNotes
+                ? <div className="heillo-card p-4 text-sm text-slate-600">מחשב יתרה לאחר זיכויים...</div>
+                : creditNotesError
+                  ? <div role="alert" className="heillo-card p-4 text-sm text-red-700">לא ניתן לחשב יתרה: טעינת הזיכויים נכשלה. רענן את הדף.</div>
+                  : <LedgerSummaryBar summary={summary} />}
 
               {/* ── Filters ── */}
               {/* OLD: <div className="bg-card rounded-xl border border-border p-4"> */}
