@@ -51,8 +51,9 @@ jobs:
           mkdir -p private-backup
           # Supabase's own CA is required for verify-full against shared pooler.
           curl -fsSL --retry 3 --proto '=https' --tlsv1.2 \
-            'https://supabase.com/prod-ca-2021.crt' -o private-backup/supabase-ca.crt
-          grep -q 'BEGIN CERTIFICATE' private-backup/supabase-ca.crt
+            'https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt' -o private-backup/supabase-ca.crt
+          printf '%s  %s\n' '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7' 'private-backup/supabase-ca.crt' | sha256sum -c -
+          grep -q -- '-----BEGIN CERTIFICATE-----' private-backup/supabase-ca.crt
           # Docker is on the ephemeral GitHub runner, not on the user's Mac.
           # Postgres version pinned to 17.7, compatible with source PG17.
           docker run --rm --network host --user "$(id -u):$(id -g)" \
