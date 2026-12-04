@@ -3,6 +3,7 @@ name: Recovery safeguards (no production access)
 on:
   pull_request:
     paths:
+      - 'recovery/export_database.sh'
       - 'recovery/backup-policy.mjs'
       - 'recovery/backup-policy.test.mjs'
       - 'recovery/restore-validator.mjs'
@@ -28,3 +29,5 @@ jobs:
           node-version: '22'
       - name: Validate recovery policy
         run: node --test recovery/backup-policy.test.mjs recovery/restore-validator.test.mjs
+      - name: Validate database export shell syntax (no network, no secrets)
+        run: bash -n recovery/export_database.sh
