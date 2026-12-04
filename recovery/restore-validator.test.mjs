@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { buildRestorePlan, verifyDownloadedBackupObject } from './restore-validator.mjs';
+const bytes = Buffer.from('isolated test sample');
+const sha256 = createHash('sha256').update(bytes).digest('hex');
+const file = {bucket:'product-images',path:'folder/example.jpg',blobPath:'quickstock-backup/objects/a/b',bytes:bytes.length,sha256};
+const manifest = {version:1,count:1,bytes:bytes.length,items:[file]};
+const objects = [{pathname:file.blobPath,size:bytes.length}];
+test('builds a verified restore plan without touching source',()=>assert.equal(buildRestorePlan(manifest,objects).count,1));
+test('rejects missing backup files',()=>assert.throws(()=>buildRestorePlan(manifest,[]),/missing/));
+test('rejects wrong object sizes',()=>assert.throws(()=>buildRestorePlan(manifest,[{pathname:file.blobPath,size:10}]),/size mismatch/));
+test('rejects inconsistent manifest totals',()=>assert.throws(()=>buildRestorePlan({...manifest,bytes:1},objects),/total bytes/));
+test('rejects duplicate source files',()=>assert.throws(()=>buildRestorePlan({...manifest,count:2,bytes:2*bytes.length,items:[file,file]},objects),/Duplicate/));
+test('verifies content hash of downloaded object',()=>assert.equal(verifyDownloadedBackupObject(bytes,file),true));
+test('detects silently modified backup contents',()=>assert.throws(()=>verifyDownloadedBackupObject(Buffer.from('isolated test SAMPLE'),file),/checksum mismatch/));
