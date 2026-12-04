@@ -64,6 +64,8 @@ jobs:
           done
           # Remove only the default schema inside this disposable, network-isolated database.
           docker exec quickstock-restore-test psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE;'
+          # Supabase's dump references this managed schema, which is outside the three archived schemas.
+          docker exec quickstock-restore-test psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS catalog_internal;'
           docker cp "$RUNNER_TEMP/quickstock-isolated-restore.dump" quickstock-restore-test:/tmp/archive.dump
           docker exec quickstock-restore-test pg_restore --list /tmp/archive.dump >/dev/null
           echo 'PASS: PostgreSQL 17 archive recognized in isolated container'
