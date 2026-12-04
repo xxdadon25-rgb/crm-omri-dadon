@@ -1,0 +1,98 @@
+name: QuickStock independent database backup (manual verification)
+
+# Manual verification only, no unattended schedule until successful test.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickstock-independent-db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PGHOST: ${{ vars.SUPABASE_BACKUP_PGHOST }}
+      PGPORT: '5432'
+      PGUSER: ${{ vars.SUPABASE_BACKUP_PGUSER }}
+      PGDATABASE: postgres
+      PGSSLMODE: verify-full
+      PGCONNECT_TIMEOUT: '15'
+      PGOPTIONS: ${{ vars.SUPABASE_BACKUP_PGOPTIONS }}
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Confirm secrets and configuration exist
+        env:
+          SUPABASE_BACKUP_PAT: ${{ secrets.SUPABASE_BACKUP_PAT }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_BACKUP_PAT" || { echo "Missing Supabase backup token"; exit 1; }
+          test -n "$BLOB_READ_WRITE_TOKEN" || { echo "Missing private Blob token"; exit 1; }
+          test -n "$PGHOST" && test -n "$PGUSER" || { echo "Missing Postgres connection vars"; exit 1; }
+          case "$PGUSER" in
+            supabase_read_only_user|supabase_read_only_user.nzmpxacaovhtmyvhtjtb) ;;
+            *) echo 'Only read-only database role allowed'; exit 1 ;;
+          esac
+      - name: Dump production database using a read-only token
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_BACKUP_PAT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p private-backup
+          # Docker is on the ephemeral GitHub runner, not on the user's Mac.
+          # Postgres version pinned to 17.7, compatible with source PG17.
+          docker run --rm --network host --user "$(id -u):$(id -g)" \
+            -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE \
+            -e PGCONNECT_TIMEOUT -e PGOPTIONS -e PGPASSWORD \
+            -v "$PWD/private-backup:/backup" \
+            postgres:17.7-alpine \
+            pg_dump --format=custom --compress=6 --no-owner --no-acl \
+              --schema=public --schema=auth --schema=storage \
+              --file=/backup/database.dump
+          docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
+            sh -c 'pg_restore --list /backup/database.dump | grep -q "TABLE DATA public " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA auth " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA storage "'
+          test -s private-backup/database.dump
+          docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
+            pg_restore --list /backup/database.dump | awk '
+            / TABLE DATA public / {p++}
+            / TABLE DATA auth / {a++}
+            / TABLE DATA storage / {s++}
+            END {
+              printf "Archived table sections: public=%d auth=%d storage=%d\n",p,a,s
+              if (p<58 || a<27 || s<10) exit 1
+            }'
+          docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
+            pg_restore --data-only --file=- /backup/database.dump | awk '
+            /^COPY (public|auth)\./ {t=$2; gsub(/"/,"",t); next}
+            $0=="\\." {t=""; next}
+            t!="" {n[t]++}
+            END {
+              printf "Archived row counts: customers=%d orders=%d invoices=%d payments=%d users=%d\n", n["public.customers"],n["public.orders"],n["public.invoices"],n["public.payments"],n["auth.users"]
+              if (n["public.customers"]<1 || n["public.orders"]<1 || n["public.invoices"]<1 || n["auth.users"]<1) exit 1
+            }'
+          echo "Database archive validated; source remains read-only"
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288ca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install uploader independently of the CRM app
+        run: |
+          mkdir -p "$RUNNER_TEMP/quickstock-backup-tools"
+          npm install --prefix "$RUNNER_TEMP/quickstock-backup-tools" --no-save --ignore-scripts --no-audit --no-fund @vercel/blob@2.9.0
+          cp recovery/upload_database_blob.mjs "$RUNNER_TEMP/quickstock-backup-tools/uploader.mjs"
+      - name: Upload verified archive to private Vercel Blob
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: node "$RUNNER_TEMP/quickstock-backup-tools/uploader.mjs" "$GITHUB_WORKSPACE/private-backup/database.dump"
+      - name: Delete local archive from runner
+        if: always()
+        run: rm -rf private-backup
