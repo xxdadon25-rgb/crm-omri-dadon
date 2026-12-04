@@ -8,6 +8,7 @@ on:
       - 'recovery/backup-policy.test.mjs'
       - 'recovery/restore-validator.mjs'
       - 'recovery/restore-validator.test.mjs'
+      - 'recovery/verify_database_dump.sh'
       - '.github/workflows/recovery-tests.yml'
   workflow_dispatch:
 
@@ -30,4 +31,4 @@ jobs:
       - name: Validate recovery policy
         run: node --test recovery/backup-policy.test.mjs recovery/restore-validator.test.mjs
       - name: Validate database export shell syntax (no network, no secrets)
-        run: bash -n recovery/export_database.sh
+        run: bash -n recovery/export_database.sh recovery/verify_database_dump.sh
