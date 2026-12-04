@@ -1,0 +1,21 @@
+name: QuickStock Storage backup safety tests
+on:
+  push:
+    branches: [chore/storage-backup-isolated]
+    paths:
+      - .github/workflows/quickstock-storage-policy-tests.yml
+      - recovery/backup-policy.mjs
+      - recovery/backup-policy.test.mjs
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Validate backup quotas and manifests without production access
+        run: node --test recovery/backup-policy.test.mjs
