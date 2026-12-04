@@ -9,6 +9,8 @@ on:
       - 'recovery/restore-validator.mjs'
       - 'recovery/restore-validator.test.mjs'
       - 'recovery/verify_database_dump.sh'
+      - 'recovery/upload_database_blob.mjs'
+      - '.github/workflows/quickstock-daily-db-backup.yml'
       - '.github/workflows/recovery-tests.yml'
   workflow_dispatch:
 
@@ -32,3 +34,5 @@ jobs:
         run: node --test recovery/backup-policy.test.mjs recovery/restore-validator.test.mjs
       - name: Validate database export shell syntax (no network, no secrets)
         run: bash -n recovery/export_database.sh recovery/verify_database_dump.sh
+      - name: Validate private archive uploader syntax
+        run: node --check recovery/upload_database_blob.mjs
