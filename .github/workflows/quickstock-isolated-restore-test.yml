@@ -69,6 +69,20 @@ jobs:
           docker cp "$RUNNER_TEMP/quickstock-isolated-restore.dump" quickstock-restore-test:/tmp/archive.dump
           docker exec quickstock-restore-test pg_restore --list /tmp/archive.dump >/dev/null
           echo 'PASS: PostgreSQL 17 archive recognized in isolated container'
+          # Restore a deliberately scoped business-data set into a SECOND disposable DB.
+          # This tests actual CREATE/COPY data recovery, not only pg_restore --list.
+          docker exec quickstock-restore-test createdb -U postgres quickstock_core
+          for table in customers orders invoices payments; do
+            docker exec quickstock-restore-test pg_restore -U postgres -d quickstock_core \
+              --schema-only --no-owner --no-acl --table="$table" /tmp/archive.dump
+          done
+          for table in customers orders invoices payments; do
+            docker exec quickstock-restore-test pg_restore -U postgres -d quickstock_core \
+              --data-only --no-owner --no-acl --table="$table" /tmp/archive.dump
+          done
+          docker exec quickstock-restore-test psql -U postgres -d quickstock_core -At -v ON_ERROR_STOP=1 \
+            -c "select 'PASS: scoped business restore counts '+(select count(*) from public.customers)::text+', '+(select count(*) from public.orders)::text+', '+(select count(*) from public.invoices)::text+', '+(select count(*) from public.payments)::text"
+
           # No production credentials or network access in the restore container.
           # Supabase-managed roles and extensions might be unavailable in vanilla Postgres.
           if docker exec quickstock-restore-test pg_restore -U postgres -d postgres \
