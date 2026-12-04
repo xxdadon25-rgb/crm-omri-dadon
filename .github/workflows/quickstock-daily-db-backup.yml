@@ -50,7 +50,7 @@ jobs:
           mkdir -p private-backup
           # Docker is on the ephemeral GitHub runner, not on the user's Mac.
           # Postgres version pinned to 17.7, compatible with source PG17.
-          docker run --rm --network host \
+          docker run --rm --network host --user "$(id -u):$(id -g)" \
             -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE \
             -e PGCONNECT_TIMEOUT -e PGOPTIONS -e PGPASSWORD \
             -v "$PWD/private-backup:/backup" \
