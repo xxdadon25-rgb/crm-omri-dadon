@@ -4,7 +4,11 @@
 # DO NOT commit produced output or database credentials to GitHub.
 set -euo pipefail
 umask 077
-: "${DATABASE_URL:?Set DATABASE_URL securely (not on a shell command line)}"
+: "${PGHOST:?Set PostgreSQL host}"
+: "${PGPORT:?Set PostgreSQL port}"
+: "${PGUSER:?Set PostgreSQL user}"
+: "${PGDATABASE:?Set PostgreSQL database}"
+: "${PGPASSWORD:?Set temporary PostgreSQL token/password in secret environment only}"
 : "${BACKUP_DESTINATION:?Set private local destination directory}"
 command -v pg_dump >/dev/null || { echo "pg_dump (PostgreSQL 17) is required" >&2; exit 1; }
 PGSSLMODE=require
@@ -18,7 +22,7 @@ work="$(mktemp -d "$BACKUP_DESTINATION/.quickstock-$stamp-XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 # Use one consistent MVCC snapshot per pg_dump. Schema and data in one archive.
 # PostgreSQL backup contains personal and financial records: file stays private.
-pg_dump --dbname="$DATABASE_URL" --format=custom --compress=6 \
+pg_dump --format=custom --compress=6 \
   --no-owner --no-privileges --schema=public --schema=auth --schema=storage \
   --file="$work/database.dump"
 pg_restore --list "$work/database.dump" > "$work/archive.contents"
