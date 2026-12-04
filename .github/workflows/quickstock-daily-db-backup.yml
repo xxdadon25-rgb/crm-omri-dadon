@@ -1,7 +1,10 @@
-name: QuickStock independent database backup (manual verification)
+name: QuickStock independent daily database backup
 
-# Manual verification only, no unattended schedule until successful test.
+# Daily export from read-only Supabase connection to private Vercel Blob.
+# UTC 04:45 = 06:45 Israel winter / 07:45 Israel summer.
 on:
+  schedule:
+    - cron: '45 4 * * *'
   workflow_dispatch:
 
 permissions:
