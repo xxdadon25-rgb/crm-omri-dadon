@@ -1,0 +1,78 @@
+name: QuickStock independent daily database backup
+
+# This workflow is inert until merged into the default branch AND both secrets
+# are configured. It never connects with write privileges to Supabase.
+on:
+  schedule:
+    - cron: '45 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickstock-independent-db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PGHOST: ${{ vars.SUPABASE_BACKUP_PGHOST }}
+      PGPORT: '5432'
+      PGUSER: ${{ vars.SUPABASE_BACKUP_PGUSER }}
+      PGDATABASE: postgres
+      PGSSLMODE: verify-full
+      PGCONNECT_TIMEOUT: '15'
+      PGOPTIONS: ${{ vars.SUPABASE_BACKUP_PGOPTIONS }}
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Confirm secrets and configuration exist
+        env:
+          SUPABASE_BACKUP_PAT: ${{ secrets.SUPABASE_BACKUP_PAT }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_BACKUP_PAT" || { echo "Missing Supabase backup token"; exit 1; }
+          test -n "$BLOB_READ_WRITE_TOKEN" || { echo "Missing private Blob token"; exit 1; }
+          test -n "$PGHOST" && test -n "$PGUSER" || { echo "Missing Postgres connection vars"; exit 1; }
+          test "$PGUSER" = 'supabase_read_only_user' || { echo "Only read-only database role allowed"; exit 1; }
+      - name: Dump production database using a read-only token
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_BACKUP_PAT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p private-backup
+          # Docker is on the ephemeral GitHub runner, not on the user's Mac.
+          # Postgres version pinned to 17.7, compatible with source PG17.
+          docker run --rm --network host \
+            -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE \
+            -e PGCONNECT_TIMEOUT -e PGOPTIONS -e PGPASSWORD \
+            -v "$PWD/private-backup:/backup" \
+            postgres:17.7-alpine \
+            pg_dump --format=custom --compress=6 --no-owner --no-acl \
+              --schema=public --schema=auth --schema=storage \
+              --file=/backup/database.dump
+          docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
+            sh -c 'pg_restore --list /backup/database.dump | grep -q "TABLE DATA public " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA auth " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA storage "'
+          test -s private-backup/database.dump
+          echo "Database archive created; source remains read-only"
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies without scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Upload verified archive to private Vercel Blob
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: node recovery/upload_database_blob.mjs private-backup/database.dump
+      - name: Delete local archive from runner
+        if: always()
+        run: rm -rf private-backup
