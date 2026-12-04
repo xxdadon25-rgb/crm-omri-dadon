@@ -59,7 +59,7 @@ jobs:
             postgres:17.7-alpine >/dev/null
           trap 'docker rm -f quickstock-restore-test >/dev/null 2>&1 || true; rm -f "$RUNNER_TEMP/quickstock-isolated-restore.dump"' EXIT
           for x in {1..40}; do
-            if docker exec quickstock-restore-test pg_isready -U postgres >/dev/null 2>&1; then break; fi
+            if docker exec quickstock-restore-test pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
             sleep 1
           done
           # Remove only the default schema inside this disposable, network-isolated database.
