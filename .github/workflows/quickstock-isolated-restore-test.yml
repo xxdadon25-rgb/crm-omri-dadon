@@ -1,0 +1,79 @@
+name: QuickStock isolated restore validation (no production writes)
+
+on:
+  push:
+    branches:
+      - chore/disaster-recovery-preparation
+    paths:
+      - .github/workflows/quickstock-isolated-restore-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Prepare independent Blob reader
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/restore-tools"
+          npm install --prefix "$RUNNER_TEMP/restore-tools" --no-save --ignore-scripts --no-audit --no-fund @vercel/blob@2.9.0
+      - name: Retrieve and validate a private database archive
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$BLOB_READ_WRITE_TOKEN" || { echo 'Missing private Blob token'; exit 1; }
+          umask 077
+          cat > "$RUNNER_TEMP/restore-tools/download.mjs" <<'NODE'
+          import { list, get } from '@vercel/blob';
+          import { writeFile } from 'node:fs/promises';
+          import { createHash } from 'node:crypto';
+          const token = process.env.BLOB_READ_WRITE_TOKEN;
+          const prefix = 'quickstock-backup/database/';
+          const result = await list({prefix,limit:1000,token});
+          if (result.hasMore) throw new Error('Too many archives; refusing ambiguous selection');
+          const files = result.blobs.filter(x => x.pathname.startsWith(prefix) && /-[a-f0-9]{64}\.dump$/.test(x.pathname));
+          files.sort((a,b)=>new Date(b.uploadedAt).getTime()-new Date(a.uploadedAt).getTime());
+          if (!files.length) throw new Error('No immutable database backup archive found');
+          const entry=files[0];
+          if (!Number.isInteger(entry.size)||entry.size<1024||entry.size>32*1024*1024) throw new Error('Archive exceeds safe size bounds');
+          const response=await get(entry.pathname,{access:'private',useCache:false,token});
+          if (!response?.stream) throw new Error('Private archive download failed');
+          const data=Buffer.from(await new Response(response.stream).arrayBuffer());
+          const digest=createHash('sha256').update(data).digest('hex');
+          if (data.length!==entry.size || !entry.pathname.endsWith('-'+digest+'.dump') || data.subarray(0,5).toString()!=='PGDMP')
+            throw new Error('Archive content and hash do not match');
+          await writeFile(process.env.RUNNER_TEMP+'/quickstock-isolated-restore.dump',data,{mode:0o600});
+          console.log('PASS: downloaded private archive and verified original SHA-256; bytes='+data.length);
+          NODE
+          node "$RUNNER_TEMP/restore-tools/download.mjs"
+      - name: Restore into disposable PostgreSQL 17 container
+        run: |
+          set -euo pipefail
+          docker run -d --name quickstock-restore-test --network none \
+            -e POSTGRES_PASSWORD=temporary-isolated-only \
+            postgres:17.7-alpine >/dev/null
+          trap 'docker rm -f quickstock-restore-test >/dev/null 2>&1 || true; rm -f "$RUNNER_TEMP/quickstock-isolated-restore.dump"' EXIT
+          for x in {1..40}; do
+            if docker exec quickstock-restore-test pg_isready -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker cp "$RUNNER_TEMP/quickstock-isolated-restore.dump" quickstock-restore-test:/tmp/archive.dump
+          docker exec quickstock-restore-test pg_restore --list /tmp/archive.dump >/dev/null
+          echo 'PASS: PostgreSQL 17 archive recognized in isolated container'
+          # No production credentials or network access in the restore container.
+          # Supabase-managed roles and extensions might be unavailable in vanilla Postgres.
+          if docker exec quickstock-restore-test pg_restore -U postgres -d postgres \
+            --no-owner --no-acl --exit-on-error /tmp/archive.dump >"$RUNNER_TEMP/restore.log" 2>&1; then
+            echo 'PASS: Full logical archive restored to isolated PostgreSQL'
+            docker exec quickstock-restore-test psql -U postgres -d postgres -At \
+              -c "select count(*) from information_schema.tables where table_schema in ('public','auth','storage')"
+          else
+            echo 'LIMITATION: Vanilla PostgreSQL missing Supabase-specific roles/extensions or dependency; isolated full restore did not complete'
+            grep -m 1 -E 'ERROR:|FATAL:|could not execute query' "$RUNNER_TEMP/restore.log" | cut -c 1-200 || true
+            exit 1
+          fi
