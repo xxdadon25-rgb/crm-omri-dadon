@@ -22,7 +22,7 @@ function assertConfigured(request) {
     throw Object.assign(new Error('Unauthorized'), { status: 401 });
   if (process.env.ENABLE_STORAGE_BACKUP !== 'true')
     throw Object.assign(new Error('Backup not enabled'), { status: 503 });
-  if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.VITE_SUPABASE_URL || !process.env.BLOB_STORE_ID)
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.VITE_SUPABASE_URL || !process.env.BLOB_STORE_ID || !process.env.BLOB_READ_WRITE_TOKEN)
     throw Object.assign(new Error('Missing backup configuration'), { status: 503 });
 }
 
