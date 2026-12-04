@@ -80,8 +80,10 @@ jobs:
             docker exec quickstock-restore-test pg_restore -U postgres -d quickstock_core \
               --data-only --no-owner --no-acl --table="$table" /tmp/archive.dump
           done
-          docker exec quickstock-restore-test psql -U postgres -d quickstock_core -At -v ON_ERROR_STOP=1 \
-            -c "select 'PASS: scoped business restore counts '+(select count(*) from public.customers)::text+', '+(select count(*) from public.orders)::text+', '+(select count(*) from public.invoices)::text+', '+(select count(*) from public.payments)::text"
+          counts="$(docker exec quickstock-restore-test psql -U postgres -d quickstock_core -At -F, -v ON_ERROR_STOP=1 \
+            -c 'select (select count(*) from public.customers), (select count(*) from public.orders), (select count(*) from public.invoices), (select count(*) from public.payments)')"
+          test "$counts" = '21,162,160,99' || { echo "Scoped business restore counts differ: $counts"; exit 1; }
+          echo "PASS: scoped business database restore loaded counts $counts"
 
           # No production credentials or network access in the restore container.
           # Supabase-managed roles and extensions might be unavailable in vanilla Postgres.
