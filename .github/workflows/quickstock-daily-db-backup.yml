@@ -40,7 +40,10 @@ jobs:
           test -n "$SUPABASE_BACKUP_PAT" || { echo "Missing Supabase backup token"; exit 1; }
           test -n "$BLOB_READ_WRITE_TOKEN" || { echo "Missing private Blob token"; exit 1; }
           test -n "$PGHOST" && test -n "$PGUSER" || { echo "Missing Postgres connection vars"; exit 1; }
-          test "$PGUSER" = 'supabase_read_only_user' || { echo "Only read-only database role allowed"; exit 1; }
+          case "$PGUSER" in
+            supabase_read_only_user|supabase_read_only_user.nzmpxacaovhtmyvhtjtb) ;;
+            *) echo 'Only read-only database role allowed'; exit 1 ;;
+          esac
       - name: Dump production database using a read-only token
         env:
           PGPASSWORD: ${{ secrets.SUPABASE_BACKUP_PAT }}
@@ -61,7 +64,25 @@ jobs:
           docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
             sh -c 'pg_restore --list /backup/database.dump | grep -q "TABLE DATA public " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA auth " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA storage "'
           test -s private-backup/database.dump
-          echo "Database archive created; source remains read-only"
+          docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
+            pg_restore --list /backup/database.dump | awk '
+            / TABLE DATA public / {p++}
+            / TABLE DATA auth / {a++}
+            / TABLE DATA storage / {s++}
+            END {
+              printf "Archived table sections: public=%d auth=%d storage=%d\\n",p,a,s
+              if (p<58 || a<27 || s<10) exit 1
+            }'
+          docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
+            pg_restore --data-only --file=- /backup/database.dump | awk '
+            /^COPY (public|auth)\\./ {t=$2; gsub(/"/,"",t); next}
+            $0=="\\\\." {t=""; next}
+            t!="" {n[t]++}
+            END {
+              printf "Archived row counts: customers=%d orders=%d invoices=%d payments=%d users=%d\\n", n["public.customers"],n["public.orders"],n["public.invoices"],n["public.payments"],n["auth.users"]
+              if (n["public.customers"]<1 || n["public.orders"]<1 || n["public.invoices"]<1 || n["auth.users"]<1) exit 1
+            }'
+          echo "Database archive validated; source remains read-only"
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
