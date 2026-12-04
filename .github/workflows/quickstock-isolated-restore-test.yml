@@ -62,6 +62,8 @@ jobs:
             if docker exec quickstock-restore-test pg_isready -U postgres >/dev/null 2>&1; then break; fi
             sleep 1
           done
+          # Remove only the default schema inside this disposable, network-isolated database.
+          docker exec quickstock-restore-test psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE;'
           docker cp "$RUNNER_TEMP/quickstock-isolated-restore.dump" quickstock-restore-test:/tmp/archive.dump
           docker exec quickstock-restore-test pg_restore --list /tmp/archive.dump >/dev/null
           echo 'PASS: PostgreSQL 17 archive recognized in isolated container'
