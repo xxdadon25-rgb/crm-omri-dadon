@@ -22,7 +22,9 @@ function assertConfigured(request) {
     throw Object.assign(new Error('Unauthorized'), { status: 401 });
   if (process.env.ENABLE_STORAGE_BACKUP !== 'true')
     throw Object.assign(new Error('Backup not enabled'), { status: 503 });
-  if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.VITE_SUPABASE_URL || !process.env.BLOB_STORE_ID || !process.env.BLOB_READ_WRITE_TOKEN)
+  // @vercel/blob 2.9 resolves Vercel OIDC automatically when the existing store supports it.
+  // The Blob SDK itself rejects missing OIDC/RW-token credentials before any write.
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.VITE_SUPABASE_URL || !process.env.BLOB_STORE_ID)
     throw Object.assign(new Error('Missing backup configuration'), { status: 503 });
 }
 
