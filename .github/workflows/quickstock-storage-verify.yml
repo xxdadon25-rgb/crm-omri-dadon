@@ -1,0 +1,70 @@
+name: Verify independent Storage snapshot (no production access)
+on:
+  push:
+    branches: [chore/storage-backup-isolated]
+    paths: [.github/workflows/quickstock-storage-verify.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Download verifier dependencies without CRM build
+        run: |
+          mkdir -p "$RUNNER_TEMP/storage-verify"
+          npm install --prefix "$RUNNER_TEMP/storage-verify" --no-save --ignore-scripts --no-audit --no-fund @vercel/blob@2.9.0
+      - name: Verify private manifest, object inventory and 6 sample readbacks
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$BLOB_READ_WRITE_TOKEN" || { echo 'Missing private storage token'; exit 1; }
+          cat > "$RUNNER_TEMP/storage-verify/verify.mjs" <<'NODE'
+          import {list,get} from '@vercel/blob';
+          import {createHash} from 'node:crypto';
+          const token=process.env.BLOB_READ_WRITE_TOKEN;
+          const blobs=[];
+          let cursor;
+          do {
+            const p=await list({limit:1000,...(cursor?{cursor}:{}),token});
+            blobs.push(...p.blobs);
+            cursor=p.hasMore?p.cursor:undefined;
+            if(p.hasMore&&!cursor)throw Error('Pagination failure');
+          } while(cursor);
+          const manifestBlob=blobs.find(b=>b.pathname==='quickstock-backup/manifests/initial-2026-12-04.json');
+          if(!manifestBlob)throw Error('Initial private Storage manifest not found');
+          const manifestStream=await get(manifestBlob.pathname,{access:'private',useCache:false,token});
+          const manifest=await new Response(manifestStream.stream).json();
+          console.log('Manifest structure: '+JSON.stringify({keys:Object.keys(manifest),count:manifest.count,filesType:typeof manifest.files,itemsType:typeof manifest.items}));
+          const entries=manifest.items??manifest.files;
+          if(!Array.isArray(entries))throw Error('Manifest item list absent');
+          if(entries.length!==954)throw Error('Expected baseline 954 objects, got '+entries.length);
+          console.log('Manifest reusable metadata: with_modified='+entries.filter(x=>typeof x.modified==='string'&&x.modified.length>0).length+' with_sha='+entries.filter(x=>/^[a-f0-9]{64}$/.test(x.sha256??x.sha??'')).length);
+          const available=new Map(blobs.map(b=>[b.pathname,b]));
+          const picked=new Map();
+          let bytes=0;
+          for(const entry of entries){
+            const path=entry.blobPath??entry.blob_path??entry.blob_pathname;
+            const bucket=entry.bucket;
+            const sha=entry.sha256??entry.sha;
+            const n=entry.bytes??entry.size;
+            if(typeof path!=='string'||!path.startsWith('quickstock-backup/objects/')||!bucket||!/^[a-f0-9]{64}$/.test(sha)||!Number.isSafeInteger(n))throw Error('Invalid inventory entry fields');
+            const actual=available.get(path);
+            if(!actual||Number(actual.size)!==n)throw Error('Missing or mismatched archived object');
+            bytes+=n;
+            if(!picked.has(bucket))picked.set(bucket,{path,sha,n});
+          }
+          if(picked.size!==6)throw Error('Expected 6 Storage buckets, found '+picked.size);
+          let checked=0;
+          for(const {path,sha,n} of picked.values()){
+            const response=await get(path,{access:'private',useCache:false,token});
+            if(!response?.stream)throw Error('Private object readback missing');
+            const data=Buffer.from(await new Response(response.stream).arrayBuffer());
+            if(data.length!==n||createHash('sha256').update(data).digest('hex')!==sha)throw Error('Private object integrity mismatch');
+            checked++;
+          }
+          console.log('PASS: private Storage snapshot manifest, all '+entries.length+' object entries and '+checked+' bucket sample SHA256 readbacks; source_bytes='+bytes+' private_store_objects='+blobs.length);
+          NODE
+          node "$RUNNER_TEMP/storage-verify/verify.mjs"
