@@ -41,6 +41,7 @@ jobs:
           const entries=manifest.items??manifest.files;
           if(!Array.isArray(entries))throw Error('Manifest item list absent');
           if(entries.length!==954)throw Error('Expected baseline 954 objects, got '+entries.length);
+          console.log('Manifest reusable metadata: with_modified='+entries.filter(x=>typeof x.modified==='string'&&x.modified.length>0).length+' with_sha='+entries.filter(x=>/^[a-f0-9]{64}$/.test(x.sha256??x.sha??'')).length);
           const available=new Map(blobs.map(b=>[b.pathname,b]));
           const picked=new Map();
           let bytes=0;
