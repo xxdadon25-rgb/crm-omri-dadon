@@ -60,6 +60,22 @@ jobs:
           docker run --rm --network host -v "$RUNNER_TEMP:/backup:ro" postgres:17.7-alpine \
             pg_restore --list /backup/quickstock-isolated-restore.dump >/dev/null
           echo 'PASS: latest private database archive recognized by PostgreSQL 17'
+          # Archive cleanup includes DROP POLICY/TRIGGER on project-specific tables.
+          # The local Supabase baseline does not have those user tables yet:
+          # create *disposable, empty* stubs so --clean can drop them in dependency order.
+          docker run --rm -v "$RUNNER_TEMP:/backup:ro" postgres:17.7-alpine \
+            pg_restore --list /backup/quickstock-isolated-restore.dump >"$RUNNER_TEMP/toc.list"
+          awk '$4=="TABLE" && $5=="public" {print $6}' "$RUNNER_TEMP/toc.list" | sort -u >"$RUNNER_TEMP/table-names.txt"
+          {
+            while IFS= read -r table; do
+              [[ "$table" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo 'Unexpected unsafe table name'; exit 1; }
+              printf 'CREATE TABLE IF NOT EXISTS public."%s" (restore_stub integer);\n' "$table"
+            done <"$RUNNER_TEMP/table-names.txt"
+          } >"$RUNNER_TEMP/stub.sql"
+          docker run --rm --network host -v "$RUNNER_TEMP:/backup:ro" postgres:17.7-alpine \
+            psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -v ON_ERROR_STOP=1 -f /backup/stub.sql >/dev/null
+          echo 'PASS: project-specific cleanup preflight completed in disposable local database'
+
           if docker run --rm --network host -v "$RUNNER_TEMP:/backup:ro" postgres:17.7-alpine \
             pg_restore --no-owner --no-acl --clean --if-exists --exit-on-error \
               -d 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
