@@ -13,7 +13,7 @@ const PREFIX = 'quickstock-backup/';
 const MAX_BYTES = 750 * 1024 * 1024; // guard below current 1GB hobby allowance
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_IN_FLIGHT = 4;
-const MAX_UPLOADS_PER_RUN = 100; // bounded uploads; progress resumes from existing content-addressed objects
+const MAX_UPLOADS_PER_RUN = 20; // fail closed if unexpected mass recopy; avoid free-tier overages
 const REQUEST_BUDGET_MS = 240_000;
 export const config = { maxDuration: 300 };
 
@@ -101,6 +101,10 @@ async function runBackup() {
         sha256: plan.files[i].previous.sha256};
     else newFiles.push(i);
   }
+  // Baseline has 954 immutable objects. An unexpected bulk recopy probably signals
+  // missing/changeable metadata and must be reviewed before spending operations.
+  if (newFiles.length > MAX_UPLOADS_PER_RUN)
+    throw new Error('Safety stop: too many changed files in one day; investigate before upload');
   // In-flight copies are limited. A failed copy prevents the new manifest from publishing.
   let index=0;
   let uploaded=0;
