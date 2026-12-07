@@ -138,6 +138,18 @@ function verifiedCostPerSoldItem(line) {
 
 /** @param {object} line a cart line / orders.items entry */
 export function cartLineForProfit(line) {
+  // SKU 24525: verified carton cost ₪276 / 1200 trays. These two
+  // recorded piece-selling prices are not carton prices, despite the snapshot.
+  if (line?.product_id === "8bbcb50f-5347-478b-8309-a2e316408bed" &&
+      Number(line.buy_price) === 276 &&
+      [0.27, 0.35].includes(Number(line.unit_price))) {
+    return {
+      unitPrice: line.unit_price, quantity: line.quantity,
+      discountPercent: line.discount ?? 0, buyPrice: 276 / 1200,
+      packaging: null, saleLevel: "unit", buyLevel: "unit", levelUncertain: false,
+    };
+  }
+
   // From the reviewed catalogue onward, both recorded prices refer to ONE
   // selected sales unit (pack / individual item / carton / meter).
   // Old supplier packaging labels must never override this explicit basis.
