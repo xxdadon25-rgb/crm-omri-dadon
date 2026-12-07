@@ -11,12 +11,29 @@ export const monthKey = value =>
   typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value)
     ? value.slice(0, 7) : null;
 
-export function creditProfit(credit) {
+// Resolve missing cost snapshots from the immutable original invoice line.
+function creditLineWithHistoricalCost(line, invoice) {
+  if (line.kind !== "return" || Number(line.buy_price) > 0) return line;
+  const index = line.source_line_index;
+  const source = Number.isInteger(index) && index >= 0 ? invoice?.items?.[index] : null;
+  if (!source || !line.product_id || source.product_id !== line.product_id ||
+      !(Number(line.quantity) > 0 && Number(line.quantity) <= Number(source.quantity)) ||
+      Math.abs(Number(line.unit_price)) !== Number(source.unit_price) ||
+      !(Number(source.buy_price) > 0)) return line;
+  const result = { ...line };
+  for (const key of ["buy_price", "buy_level", "packaging", "sale_level", "price_basis",
+    "sale_level_review", "sale_level_source", "meters_per_roll", "unit", "sku"]) {
+    if (Object.prototype.hasOwnProperty.call(source, key)) result[key] = source[key];
+  }
+  return result;
+}
+
+export function creditProfit(credit, originalInvoice) {
   if (!isConfirmedCredit(credit) || !Array.isArray(credit.items) || !credit.items.length) {
     return { ok: false, totalSalesNet: null, totalCostNet: null, totalProfit: null };
   }
   const items = credit.items.map(line => ({
-    ...line,
+    ...creditLineWithHistoricalCost(line, originalInvoice?.id === credit.invoice_id ? originalInvoice : null),
     // Credits encode the returned sold units as NEGATIVE prices and totals.
     // Reuse the exact original per-item cost logic against their magnitude.
     unit_price: Math.abs(Number(line.unit_price)),
@@ -49,10 +66,11 @@ export function periodGrossProfit(invoices, creditNotes, inPeriod) {
     salesAg += Math.round(result.totalSalesNet * 100);
     costAg += Math.round(result.totalCostNet * 100);
   }
+  const invoicesById = new Map((invoices || []).map(inv => [inv.id, inv]));
   for (const cn of creditNotes || []) {
     if (!isConfirmedCredit(cn) || !inPeriod(cn.date)) continue;
     creditCount++;
-    const result = creditProfit(cn);
+    const result = creditProfit(cn, invoicesById.get(cn.invoice_id));
     if (!result.ok) { pending++; continue; }
     salesAg -= Math.round(result.totalSalesNet * 100);
     costAg -= Math.round(result.totalCostNet * 100);
