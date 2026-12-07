@@ -445,10 +445,23 @@ export default function Invoices() {
                         {creditState(inv) === CREDIT_STATE.FULL ? (
                           <span className={`heillo-badge ${getPaymentStatusColor("זוכה")}`}>זוכה</span>
                         ) : creditState(inv) === CREDIT_STATE.PARTIAL ? (
-                          <span className={`heillo-badge ${getPaymentStatusColor("זוכה")}`}
-                            title={`זוכה ${fmtPos(inv).credited.toLocaleString()} ₪ מתוך ${(inv.total || 0).toLocaleString()} ₪ · נותר ${fmtPos(inv).outstanding.toLocaleString()} ₪`}>
-                            זוכה חלקית
-                          </span>
+                          (() => {
+                            const pos = positionOf(inv);
+                            const paymentLabel = pos.paidAg > 0
+                              ? (pos.outstandingAg <= 0 ? "שולם" : "שולם חלקית")
+                              : (pos.netReceivableAg > 0 ? "ממתין לתשלום" : null);
+                            return (
+                              <div dir="rtl" className="flex flex-col items-start gap-1 text-right">
+                                <span className={`heillo-badge ${getPaymentStatusColor("זוכה")}`}
+                                  title={`זוכה ${fmtPos(inv).credited.toLocaleString()} ₪ מתוך ${(inv.total || 0).toLocaleString()} ₪ · נותר ${fmtPos(inv).outstanding.toLocaleString()} ₪`}>
+                                  זוכה חלקית
+                                </span>
+                                {paymentLabel && (
+                                  <span className={`heillo-badge ${getPaymentStatusColor(paymentLabel)}`}>{paymentLabel}</span>
+                                )}
+                              </div>
+                            );
+                          })()
                         ) : (
                           caps.canWriteInvoices ? (
                                                     <Select value={inv.payment_status} onValueChange={(v) => handleStatusChange(inv.id, v)}>
