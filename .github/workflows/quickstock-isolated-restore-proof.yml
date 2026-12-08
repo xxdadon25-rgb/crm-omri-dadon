@@ -28,7 +28,7 @@ jobs:
           import {createHash} from 'node:crypto';
           const token=process.env.BLOB_READ_WRITE_TOKEN;
           if(!token) throw Error('Missing existing private token');
-          const sha='db9c28821e3aa15b225409620ec52c7f55e243f01d53c3e14deab2cde425173c';
+          const sha='e8f410a825a898da2348655311932d510d0d60cc694089a75c9ebd03f2f20d05';
           let cursor,match;
           do {
             const page=await list({prefix:'quickstock-backup/database/',limit:1000,token,...(cursor?{cursor}:{})});
@@ -36,7 +36,7 @@ jobs:
             cursor=page.hasMore?page.cursor:undefined;
             if(page.hasMore&&!cursor) throw Error('Pagination failed');
           } while(!match&&cursor);
-          if(!match||match.size!==1262182) throw Error('Expected archive unavailable');
+          if(!match||match.size!==1263832) throw Error('Expected archive unavailable');
           const blob=await get(match.pathname,{access:'private',useCache:false,token});
           const bytes=Buffer.from(await new Response(blob.stream).arrayBuffer());
           if(createHash('sha256').update(bytes).digest('hex')!==sha) throw Error('Checksum mismatch');
