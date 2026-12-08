@@ -1,3 +1,4 @@
+import { MonthlyControlNotice } from "@/components/MonthlyControlReport";
 import { useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
@@ -35,6 +36,7 @@ export default function AppLayout() {
           key={location.pathname}
           className="p-3 md:p-4 lg:p-6 animate-in fade-in duration-150"
         >
+          <MonthlyControlNotice />
           <Outlet />
         </div>
       </main>

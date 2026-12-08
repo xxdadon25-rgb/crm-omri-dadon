@@ -13,6 +13,10 @@
     {
       "path": "/api/backup-storage",
       "schedule": "15 3 * * *"
+    },
+    {
+      "path": "/api/monthly-control-audit",
+      "schedule": "0 4 * * *"
     }
   ]
 }
