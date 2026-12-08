@@ -1,0 +1,102 @@
+name: QuickStock isolated archive restore proof
+on:
+  push:
+    branches: ['recovery/isolated-restore-proof']
+    paths: ['.github/workflows/quickstock-isolated-restore-proof.yml']
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Read existing private archive and verify checksum
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/restore-proof"
+          cd "$RUNNER_TEMP/restore-proof"
+          npm install --no-save --ignore-scripts --no-audit --no-fund @vercel/blob@2.9.0 >/dev/null
+          node --input-type=module <<'JS'
+          import {list,get} from '@vercel/blob';
+          import {writeFile} from 'node:fs/promises';
+          import {createHash} from 'node:crypto';
+          const token=process.env.BLOB_READ_WRITE_TOKEN;
+          if(!token) throw Error('Missing existing private token');
+          const sha='91b14fdd0ede12f2017acca65c8355d47f34108f965cd8158d5ca43f01496c43';
+          let cursor,match;
+          do {
+            const page=await list({prefix:'quickstock-backup/database/',limit:1000,token,...(cursor?{cursor}:{})});
+            match=page.blobs.find(b=>b.pathname.endsWith('-'+sha+'.dump'));
+            cursor=page.hasMore?page.cursor:undefined;
+            if(page.hasMore&&!cursor) throw Error('Pagination failed');
+          } while(!match&&cursor);
+          if(!match||match.size!==1239663) throw Error('Expected archive unavailable');
+          const blob=await get(match.pathname,{access:'private',useCache:false,token});
+          const bytes=Buffer.from(await new Response(blob.stream).arrayBuffer());
+          if(createHash('sha256').update(bytes).digest('hex')!==sha) throw Error('Checksum mismatch');
+          await writeFile('database.dump',bytes,{mode:0o600});
+          console.log('PASS: exact stored archive downloaded and checksum verified');
+          JS
+      - name: Restore archived rows into isolated PostgreSQL
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/restore-proof"
+          docker pull postgres:17.7-alpine
+          docker run --rm --network none -v "$PWD:/backup:ro" postgres:17.7-alpine pg_restore --data-only --file=- /backup/database.dump > data.sql
+          # Recreate staging tables with the original column identifiers in text form.
+          # This proves the archived COPY payload is loadable, not full schema recovery.
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          headers={}
+          counts={}
+          current=None
+          sql=[]
+          pattern=re.compile(r'^COPY ((?:public|auth|storage)\.(?:"(?:[^"]|"")+"|[a-zA-Z_][a-zA-Z_0-9]*)) \((.+)\) FROM stdin;$')
+          for line in Path('data.sql').read_text().splitlines():
+              if current:
+                  sql.append(line)
+                  if line==r'\.':
+                      current=None
+                  else:
+                      counts[current]+=1
+                  continue
+              m=pattern.match(line)
+              if m:
+                  current=m[1]
+                  if current in headers: raise RuntimeError('Duplicate table COPY')
+                  cols=m[2].split(', ')
+                  if not all(re.fullmatch(r'(?:[a-zA-Z_][a-zA-Z_0-9]*|"(?:[^"]|"")+")', c) for c in cols): raise RuntimeError('Unexpected identifier')
+                  headers[current]=cols
+                  counts[current]=0
+                  sql.append(line)
+          if current or len(headers)<95: raise RuntimeError('Incomplete archive')
+          expected={'public.customers':21,'public.orders':179,'public.invoices':178,'public.payments':117,'auth.users':20}
+          if any(counts.get(k)!=v for k,v in expected.items()): raise RuntimeError('Core count mismatch')
+          ddl=['CREATE SCHEMA '+s+';' for s in ['auth','storage']]
+          ddl += ['CREATE TABLE '+t+' ('+', '.join(c+' text' for c in cols)+');' for t,cols in headers.items()]
+          checks=['SELECT '+str(n)+' = count(*) FROM '+t+';' for t,n in counts.items()]
+          Path('restore.sql').write_text('\n'.join(ddl+sql+checks)+'\n')
+          Path('expected_checks').write_text(str(len(checks)))
+          PY
+          docker run -d --name quickstock-restore-proof --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17.7-alpine >/dev/null
+          for i in $(seq 1 40); do
+            if docker exec quickstock-restore-proof pg_isready -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec -i quickstock-restore-proof psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d postgres < restore.sql > result.txt 2> private-errors.txt || { echo 'Isolated load failed; private details suppressed'; exit 1; }
+          test "$(grep -c '^t$' result.txt)" = "$(cat expected_checks)"
+          test "$(grep -c '^f$' result.txt || true)" = 0
+          echo "PASS: $(cat expected_checks) archived tables loaded and row counts verified in isolated PostgreSQL"
+          echo 'Scope: data recovery proof; original schema, constraints, extensions and application not tested'
+      - name: Remove isolated database and private files
+        if: always()
+        run: |
+          docker rm -f quickstock-restore-proof >/dev/null 2>&1 || true
+          rm -rf "$RUNNER_TEMP/restore-proof"
