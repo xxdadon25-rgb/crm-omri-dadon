@@ -1,4 +1,5 @@
 import MonthlyControlReport from "@/components/MonthlyControlReport";
+import { toAgorot, toShekels } from "@/lib/packagingMath";
 import { invoicePosition } from "@/lib/invoiceBalance";
 import { useState, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -69,7 +70,7 @@ async function checkOverpaidInvoices() {
   if (error) throw error;
   // supabase column comparison filter may not work cross-column; filter client-side as fallback
   const all = data ?? [];
-  return all.filter(i => (i.paid_amount || 0) > (i.total || 0));
+  return all.filter(i => (toAgorot(i.paid_amount) ?? 0) > (toAgorot(i.total) ?? 0));
 }
 
 async function checkOverpaidInvoicesFallback() {
@@ -80,7 +81,7 @@ async function checkOverpaidInvoicesFallback() {
     .eq("user_id", uid)
     .gt("paid_amount", 0);
   if (error) throw error;
-  return (data ?? []).filter(i => (i.paid_amount || 0) > (i.total || 0));
+  return (data ?? []).filter(i => (toAgorot(i.paid_amount) ?? 0) > (toAgorot(i.total) ?? 0));
 }
 
 async function checkHighDebtNotBlocked() {
@@ -517,7 +518,7 @@ export default function QualityControl() {
                   <td style={tdBase}>{inv.customer_name || "—"}</td>
                   <td style={tdBase}>{formatCurrency(inv.total)}</td>
                   <td style={{ ...tdBase, color: "#ef4444", fontWeight: 500 }}>{formatCurrency(inv.paid_amount)}</td>
-                  <td style={tdRed}>{formatCurrency((inv.paid_amount || 0) - (inv.total || 0))}</td>
+                  <td style={tdRed}>{formatCurrency(toShekels((toAgorot(inv.paid_amount) ?? 0) - (toAgorot(inv.total) ?? 0)))}</td>
                 </tr>
               ))}
             </tbody>
