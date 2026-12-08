@@ -105,6 +105,7 @@ jobs:
             sleep 1
           done
           docker exec -i quickstock-schema-proof psql -X -q -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+          DROP SCHEMA public CASCADE;
           CREATE ROLE anon;
           CREATE ROLE authenticated;
           CREATE ROLE service_role;
@@ -121,7 +122,15 @@ jobs:
             printf '21\n180\n179\n117\n20\n' | diff - schema-counts.txt
             echo 'PASS: original schema and typed data restored; provider services and ACL not tested'
           else
-            echo 'Original schema restore requires additional managed-platform dependencies; private details suppressed'
+            python3 - <<'PY'
+          import re
+          from pathlib import Path
+          text=Path('schema-errors.txt').read_text()
+          for kind in ['already exists','does not exist','permission denied','violates foreign key','extension','syntax error','not supported']:
+              if kind in text: print('Restore error category:',kind)
+          for m in re.finditer(r'(?:schema|role|extension|type|relation|function) "([a-zA-Z0-9_.-]+)" does not exist',text): print('Missing dependency:',m.group(1))
+          PY
+          echo 'Original schema restore requires additional managed-platform dependencies; private details suppressed'
             exit 1
           fi
       - name: Remove isolated database and private files
