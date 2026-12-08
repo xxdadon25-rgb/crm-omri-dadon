@@ -103,7 +103,7 @@ async function checkHighDebtNotBlocked() {
 
   return (customers ?? [])
     .map(c => ({ ...c, totalDebt: debtMap.get(c.id) || 0 }))
-    .filter(c => c.totalDebt > 5000);
+    .filter(c => c.totalDebt > 7000);
 }
 
 async function checkFulfilledNoDeduction() {
@@ -474,6 +474,13 @@ export default function QualityControl() {
           description="הזמנות פעילות ששייכות ללקוחות המסומנים כחסומים"
           isLoading={l2} error={e2} issues={blockedOrders}
         >
+          {Array.from(new Set(blockedOrders.map(o => o.customer_id))).map(customerId => {
+            const orders = blockedOrders.filter(o => o.customer_id === customerId);
+            return (
+              <details key={customerId} style={{ borderBottom: "1px solid rgba(0,0,0,0.06)" }}>
+                <summary style={{ padding: "14px 20px", cursor: "pointer", fontWeight: 600 }}>
+                  {orders[0]?.customer_name || "—"} — {orders.length} הזמנות פתוחות
+                </summary>
           <table style={tblStyle}>
             <thead className="heillo-table-header"><tr>
               <th style={thStyle}>שם לקוח</th>
@@ -482,7 +489,7 @@ export default function QualityControl() {
               <th style={thStyle}>סטטוס</th>
             </tr></thead>
             <tbody>
-              {blockedOrders.map(o => (
+              {orders.map(o => (
                 <tr key={o.id} className="heillo-table-row" style={rowAmber}>
                   <td style={{ ...tdBase, fontWeight: 600 }}>{o.customer_name || "—"}</td>
                   <td style={tdBase}>#{o.order_number}</td>
@@ -495,6 +502,9 @@ export default function QualityControl() {
               ))}
             </tbody>
           </table>
+              </details>
+            );
+          })}
         </CheckCard>
 
         {/* CHECK 3 — Overpaid invoices */}
@@ -527,7 +537,7 @@ export default function QualityControl() {
 
         {/* CHECK 4 — High debt, not blocked */}
         <CheckCard
-          title="לקוח עם חוב מעל 5,000₪ שאינו חסום"
+          title="לקוח עם חוב מעל 7,000₪ שאינו חסום"
           description="לקוחות עם חוב מצטבר גבוה שטרם סומנו כחסומים"
           isLoading={l4} error={e4} issues={highDebt}
         >
