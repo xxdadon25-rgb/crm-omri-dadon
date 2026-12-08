@@ -14,7 +14,7 @@ import { getPaymentStatusColor } from "@/utils/statusColors";
 import { formatCurrency } from "@/utils/formatCurrency";
 import { displayInvoiceNumber } from "@/utils/invoiceDisplay";
 
-const DEBT_BLOCK_THRESHOLD = 5000;
+const DEBT_BLOCK_THRESHOLD = 7000;
 
 export default function DebtSummary() {
   const navigate = useNavigate();
