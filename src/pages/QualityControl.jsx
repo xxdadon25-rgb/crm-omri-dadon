@@ -702,7 +702,12 @@ export default function QualityControl() {
         {/* ── Technical health checks section ── */}
         <div style={{ paddingTop: 8 }}>
           {/* OLD: <h2 className="text-base font-bold text-muted-foreground px-1 pb-3 border-b border-border mb-4">בדיקות טכניות</h2> */}
-          <h2 style={{ color: "var(--heillo-text-primary)", fontWeight: 700, fontSize: 15, margin: "0 0 16px", paddingBottom: 12, borderBottom: "1px solid rgba(0,0,0,0.06)", fontFamily: "'Heebo', sans-serif" }}>בדיקות טכניות</h2>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 16 }}>
+          <h2 style={{ color: "var(--heillo-text-primary)", fontWeight: 700, fontSize: 15, margin: 0, fontFamily: "'Heebo', sans-serif" }}>בדיקות טכניות</h2>
+            <button type="button" className="heillo-btn-primary" onClick={runTechChecks} disabled={tech11.loading || tech12.loading || tech13.loading || tech14.loading} style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+              <RefreshCw style={{ width: 14, height: 14 }} /> הרץ בדיקות טכניות
+            </button>
+          </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <TechCheckCard
@@ -771,8 +776,16 @@ export default function QualityControl() {
         </div>
 
         <div className="heillo-card p-4">
-          <h2 className="font-bold">בדיקות שמשנות נתונים</h2>
-          <p>הושבתו במערכת הפעילה להגנה על מלאי ומסמכים. יש להריץ בדיקות יצירה ושינוי רק בסביבת בדיקה מבודדת.</p>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+            <div>
+              <h2 className="font-bold">בדיקות מערכת מלאות</h2>
+              <p>הרצה חוזרת של כל בדיקות התקינות והבדיקות הטכניות בקריאה בלבד.</p>
+            </div>
+            <button type="button" className="heillo-btn-primary" onClick={refresh} disabled={l1 || l2 || l3 || l4 || l5 || l6 || l7 || l8 || l9 || l10 || tech11.loading || tech12.loading || tech13.loading || tech14.loading} style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+              <RefreshCw style={{ width: 14, height: 14 }} /> הרץ בדיקות מלאות
+            </button>
+          </div>
+          <p style={{ fontSize: 12, marginTop: 8 }}>בדיקות יצירה, שינוי ומחיקה זמינות רק בסביבת בדיקה מבודדת, להגנה על נתוני העסק.</p>
         </div>
       </div>
     </div>
