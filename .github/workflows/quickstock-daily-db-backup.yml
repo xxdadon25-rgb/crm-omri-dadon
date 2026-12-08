@@ -65,7 +65,7 @@ jobs:
             -v "$PWD/private-backup:/backup" \
             postgres:17.7-alpine \
             pg_dump --format=custom --compress=6 --no-owner --no-acl \
-              --schema=public --schema=auth --schema=storage \
+              --schema=public --schema=auth --schema=storage --schema=app_private \
               --file=/backup/database.dump
           docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
             sh -c 'pg_restore --list /backup/database.dump | grep -q "TABLE DATA public " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA auth " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA storage "'
@@ -75,9 +75,10 @@ jobs:
             / TABLE DATA public / {p++}
             / TABLE DATA auth / {a++}
             / TABLE DATA storage / {s++}
+            / TABLE DATA app_private / {v++}
             END {
-              printf "Archived table sections: public=%d auth=%d storage=%d\n",p,a,s
-              if (p<58 || a<27 || s<10) exit 1
+              printf "Archived table sections: public=%d auth=%d storage=%d app_private=%d\n",p,a,s,v
+              if (p<59 || a<27 || s<10 || v<3) exit 1
             }'
           docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
             pg_restore --data-only --file=- /backup/database.dump | awk '
