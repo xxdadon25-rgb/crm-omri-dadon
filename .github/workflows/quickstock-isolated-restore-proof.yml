@@ -28,7 +28,7 @@ jobs:
           import {createHash} from 'node:crypto';
           const token=process.env.BLOB_READ_WRITE_TOKEN;
           if(!token) throw Error('Missing existing private token');
-          const sha='91b14fdd0ede12f2017acca65c8355d47f34108f965cd8158d5ca43f01496c43';
+          const sha='db9c28821e3aa15b225409620ec52c7f55e243f01d53c3e14deab2cde425173c';
           let cursor,match;
           do {
             const page=await list({prefix:'quickstock-backup/database/',limit:1000,token,...(cursor?{cursor}:{})});
@@ -36,7 +36,7 @@ jobs:
             cursor=page.hasMore?page.cursor:undefined;
             if(page.hasMore&&!cursor) throw Error('Pagination failed');
           } while(!match&&cursor);
-          if(!match||match.size!==1239663) throw Error('Expected archive unavailable');
+          if(!match||match.size!==1262182) throw Error('Expected archive unavailable');
           const blob=await get(match.pathname,{access:'private',useCache:false,token});
           const bytes=Buffer.from(await new Response(blob.stream).arrayBuffer());
           if(createHash('sha256').update(bytes).digest('hex')!==sha) throw Error('Checksum mismatch');
@@ -58,7 +58,7 @@ jobs:
           counts={}
           current=None
           sql=[]
-          pattern=re.compile(r'^COPY ((?:public|auth|storage)\.(?:"(?:[^"]|"")+"|[a-zA-Z_][a-zA-Z_0-9]*)) \((.+)\) FROM stdin;$')
+          pattern=re.compile(r'^COPY ((?:public|auth|storage|app_private)\.(?:"(?:[^"]|"")+"|[a-zA-Z_][a-zA-Z_0-9]*)) \((.+)\) FROM stdin;$')
           for line in Path('data.sql').read_text().splitlines():
               if current:
                   sql.append(line)
@@ -76,10 +76,10 @@ jobs:
                   headers[current]=cols
                   counts[current]=0
                   sql.append(line)
-          if current or len(headers)<95: raise RuntimeError('Incomplete archive')
-          expected={'public.customers':21,'public.orders':179,'public.invoices':178,'public.payments':117,'auth.users':20}
+          if current or len(headers)<99: raise RuntimeError('Incomplete archive')
+          expected={'public.customers':21,'public.orders':180,'public.invoices':179,'public.payments':117,'auth.users':20}
           if any(counts.get(k)!=v for k,v in expected.items()): raise RuntimeError('Core count mismatch')
-          ddl=['CREATE SCHEMA '+s+';' for s in ['auth','storage']]
+          ddl=['CREATE SCHEMA '+s+';' for s in ['auth','storage','app_private']]
           ddl += ['CREATE TABLE '+t+' ('+', '.join(c+' text' for c in cols)+');' for t,cols in headers.items()]
           checks=['SELECT '+str(n)+' = count(*) FROM '+t+';' for t,n in counts.items()]
           Path('restore.sql').write_text('\n'.join(ddl+sql+checks)+'\n')
@@ -95,8 +95,37 @@ jobs:
           test "$(grep -c '^f$' result.txt || true)" = 0
           echo "PASS: $(cat expected_checks) archived tables loaded and row counts verified in isolated PostgreSQL"
           echo 'Scope: data recovery proof; original schema, constraints, extensions and application not tested'
+      - name: Attempt original schema and typed restore in a second isolated database
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/restore-proof"
+          docker run -d --name quickstock-schema-proof --network none -e POSTGRES_HOST_AUTH_METHOD=trust -v "$PWD:/backup:ro" postgres:17.7-alpine >/dev/null
+          for i in $(seq 1 40); do
+            if docker exec quickstock-schema-proof pg_isready -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec -i quickstock-schema-proof psql -X -q -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+          CREATE ROLE anon;
+          CREATE ROLE authenticated;
+          CREATE ROLE service_role;
+          CREATE ROLE supabase_auth_admin;
+          CREATE ROLE supabase_storage_admin;
+          CREATE ROLE supabase_admin;
+          CREATE ROLE authenticator;
+          CREATE SCHEMA extensions;
+          CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+          CREATE EXTENSION "uuid-ossp" WITH SCHEMA extensions;
+          SQL
+          if docker exec quickstock-schema-proof pg_restore -U postgres -d postgres --no-owner --no-acl --exit-on-error /backup/database.dump >schema-output.txt 2>schema-errors.txt; then
+            docker exec quickstock-schema-proof psql -X -At -U postgres -c "select count(*) from public.customers; select count(*) from public.orders; select count(*) from public.invoices; select count(*) from public.payments; select count(*) from auth.users;" > schema-counts.txt
+            printf '21\n180\n179\n117\n20\n' | diff - schema-counts.txt
+            echo 'PASS: original schema and typed data restored; provider services and ACL not tested'
+          else
+            echo 'Original schema restore requires additional managed-platform dependencies; private details suppressed'
+            exit 1
+          fi
       - name: Remove isolated database and private files
         if: always()
         run: |
-          docker rm -f quickstock-restore-proof >/dev/null 2>&1 || true
+          docker rm -f quickstock-restore-proof quickstock-schema-proof >/dev/null 2>&1 || true
           rm -rf "$RUNNER_TEMP/restore-proof"
