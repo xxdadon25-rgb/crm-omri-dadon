@@ -199,7 +199,7 @@ export default function PortalOrders() {
       let pMap = {};
       if (productIds.length > 0) {
         const { data: products } = await supabase
-          .from("products")
+          .from("portal_products_safe")
           .select("id, name")
           .in("id", productIds);
         if (products) {
