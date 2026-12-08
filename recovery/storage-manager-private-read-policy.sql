@@ -1,0 +1,2 @@
+create policy quickstock_manager_delivery_read on storage.objects for select to authenticated using (bucket_id='delivery-documents' and exists(select 1 from public.sales_agent_managers m where m.auth_user_id=(select auth.uid())));
+create policy quickstock_manager_private_read on storage.objects as restrictive for select to authenticated using (bucket_id not in ('payment-attachments','delivery-documents') or exists(select 1 from public.sales_agent_managers m where m.auth_user_id=(select auth.uid())));

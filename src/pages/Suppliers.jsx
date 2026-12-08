@@ -14,6 +14,7 @@ import { base44 } from "@/api/base44Client";
 import { Plus, Search, Pencil, Trash2, Truck, PackagePlus, FolderOpen, ExternalLink, X, ShoppingCart, History } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { supabase } from "@/api/supabaseClient";
+import { openPrivateDocument } from "@/lib/privateDocumentLinks";
 import { scopedProducts } from "@/lib/agentScope";
 import DeliveryModal from "@/components/suppliers/DeliveryModal";
 import SupplierQuotesModal from "@/components/suppliers/quotes/SupplierQuotesModal";
@@ -553,14 +554,13 @@ export default function Suppliers() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {d.file_url ? (
-                      <a
-                        href={d.file_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => openPrivateDocument(supabase, d.file_url, "delivery-documents").catch(() => toast.error("לא ניתן לפתוח את המסמך"))}
                         className="flex items-center gap-1 text-sm text-blue-600 hover:underline"
                       >
                         <ExternalLink className="w-3.5 h-3.5" /> פתח קובץ
-                      </a>
+                      </button>
                     ) : (
                       <span className="text-xs text-muted-foreground">אין קובץ</span>
                     )}

@@ -35,6 +35,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { Loader2, Paperclip, Camera, ExternalLink, Trash2, Layers, ChevronDown, ChevronUp } from "lucide-react";
 import { supabase } from "@/api/supabaseClient";
+import { openPrivateDocument } from "@/lib/privateDocumentLinks";
 import { displayInvoiceNumber } from "@/utils/invoiceDisplay";
 import { classifyReceiptOutcome, receiptMessage, receiptPatch, RECEIPT } from "@/lib/receiptLifecycle";
 import { deleteAttachmentLink } from "@/lib/attachmentLinks";
@@ -1173,7 +1174,7 @@ export default function PaymentDialog({ open, onOpenChange, invoice, customer, i
                 {attachments.map(att => (
                   <li key={att.id} className="flex items-center gap-2 text-xs bg-muted/30 rounded px-2 py-1.5">
                     <span className="truncate flex-1">{att.file_name}</span>
-                    <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => window.open(att.file_url, "_blank")}>
+                    <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openPrivateDocument(supabase, att.file_url, "payment-attachments").catch(() => toast.error("לא ניתן לפתוח את המסמך"))}>
                       <ExternalLink className="w-3 h-3" />
                     </Button>
                     <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive" onClick={() => handleDeleteAttachment(att)}>

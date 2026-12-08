@@ -1,9 +1,11 @@
+import { toast } from "sonner";
 import { useState, useMemo } from "react";
 import { useAuth } from "@/lib/AuthContext";
 import { agentUiCaps } from "@/lib/agentPermissions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { openPrivateDocument } from "@/lib/privateDocumentLinks";
 import EmptyState from "@/components/shared/EmptyState";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -346,8 +348,8 @@ export default function DocumentCenter() {
                         {/* OLD: <div className="flex items-center gap-1 justify-end"> */}
                         <div style={{ display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end" }}>
                           {doc._type === "supplier_doc" ? (
-                            /* OLD: <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => window.open(doc.file_url, "_blank")} title="פתח מסמך"> */
-                            <button title="פתח מסמך" className="heillo-icon-btn" onClick={() => window.open(doc.file_url, "_blank")}>
+                            /* OLD: <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openPrivateDocument(supabase, doc.file_url, "delivery-documents").catch(() => toast.error("לא ניתן לפתוח את המסמך"))} title="פתח מסמך"> */
+                            <button title="פתח מסמך" className="heillo-icon-btn" onClick={() => openPrivateDocument(supabase, doc.file_url, "delivery-documents").catch(() => toast.error("לא ניתן לפתוח את המסמך"))}>
                               <ExternalLink size={17} strokeWidth={1.8} />
                             </button>
                           ) : (

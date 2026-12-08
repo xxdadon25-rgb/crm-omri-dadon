@@ -8,6 +8,7 @@ import { Download, MessageCircle, X, Wallet, Paperclip, Camera, ExternalLink, Lo
 import { formatDate } from "@/lib/dateUtils";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { supabase } from "@/api/supabaseClient";
+import { openPrivateDocument } from "@/lib/privateDocumentLinks";
 import { deleteAttachmentLink } from "@/lib/attachmentLinks";
 import { toast } from "sonner";
 
@@ -341,7 +342,7 @@ export default function LedgerInvoicePreview({ invoice, onClose, businessSetting
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7"
-                      onClick={() => window.open(att.file_url, "_blank")}
+                      onClick={() => openPrivateDocument(supabase, att.file_url, "payment-attachments").catch(() => toast.error("לא ניתן לפתוח את המסמך"))}
                       title="פתח"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />

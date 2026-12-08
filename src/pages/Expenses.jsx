@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { supabase } from "@/api/supabaseClient";
+import { resolvePrivateDocumentUrl } from "@/lib/privateDocumentLinks";
 import { Plus, Search, Trash2, Pencil, ExternalLink } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -203,13 +204,15 @@ export default function Expenses() {
     closeViewer();
   };
 
-  const openDocument = async (url) => {
+  const openDocument = async (url, isDelivery = false) => {
     const runId = ++viewerReqRef.current;
     releaseBlob();
     setViewer({ open: true, loading: true, url: null, type: null, error: "" });
 
     try {
       // The one and only request for this document.
+      if (isDelivery) url = await resolvePrivateDocumentUrl(supabase, url, "delivery-documents");
+      if (viewerReqRef.current !== runId) return;
       const res = await fetch(url);
       if (!res.ok) throw new Error(String(res.status));
       const bytes = await res.blob();
@@ -229,7 +232,7 @@ export default function Expenses() {
       // painted by the browser. Rather than decoding it here, the stored URL is
       // handed to the browser exactly as the supplier screens already do, and
       // the operating system opens it. Nothing is fetched a second time — this
-      // is a plain navigation to the same public file_url.
+      // is a plain navigation to the same authorized URL.
       if (type === HEIF_TYPE || (type !== "application/pdf" && !DISPLAYABLE_IMAGES.includes(type))) {
         openExternally(url);
         return;
@@ -249,7 +252,7 @@ export default function Expenses() {
   // A manual attachment lives in the PRIVATE expense-attachments bucket, so it
   // has no public URL. Mint a short-lived signed URL on click and hand it to the
   // same viewer used for delivery documents. Supplier-delivery documents never
-  // reach here — they keep their existing public file_url path untouched.
+  // reach here — they resolve a signed URL in openDocument.
   const openManualAttachment = async (filePath) => {
     setViewer({ open: true, loading: true, url: null, type: null, error: "" });
     const { data, error } = await supabase.storage
@@ -412,7 +415,7 @@ export default function Expenses() {
                       <td style={{ ...td, fontSize: 12, color: MUTED }}>{e.document_number || "—"}</td>
                       <td style={td}>
                         {canView ? (
-                          <button onClick={() => (deliveryUrl ? openDocument(deliveryUrl) : openManualAttachment(e.file_path))}
+                          <button onClick={() => (deliveryUrl ? openDocument(deliveryUrl, true) : openManualAttachment(e.file_path))}
                             style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "#2563eb", background: "transparent", border: "none", padding: 0, cursor: "pointer", fontFamily: "'Heebo', sans-serif", whiteSpace: "nowrap" }}>
                             <ExternalLink style={{ width: 13, height: 13 }} /> צפה במסמך
                           </button>
