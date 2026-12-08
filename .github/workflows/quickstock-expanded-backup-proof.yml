@@ -65,11 +65,12 @@ jobs:
             -v "$PWD/private-backup:/backup" \
             postgres:17.7-alpine \
             pg_dump --format=custom --compress=6 --no-owner --no-acl \
-              --schema=public --schema=auth --schema=storage --schema=app_private \
+              --schema=public --schema=auth --schema=storage --schema=app_private --schema=catalog_internal \
               --file=/backup/database.dump
           docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
             sh -c 'pg_restore --list /backup/database.dump | grep -q "TABLE DATA public " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA auth " && pg_restore --list /backup/database.dump | grep -q "TABLE DATA storage "'
           test -s private-backup/database.dump
+          docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine pg_restore --list /backup/database.dump | grep 'FUNCTION catalog_internal public_catalog_rows'
           docker run --rm -v "$PWD/private-backup:/backup:ro" postgres:17.7-alpine \
             pg_restore --list /backup/database.dump | awk '
             / TABLE DATA public / {p++}
