@@ -36,7 +36,7 @@ paid as (select invoice_id,sum(round(abs(coalesce(amount,0))*100)) amount from p
 positions as (select i.*,round(abs(coalesce(i.total,0))*100)-least(round(abs(coalesce(i.total,0))*100),coalesce(credits.amount,case when i.credited_at is not null or i.credit_note_id is not null then round(abs(coalesce(i.total,0))*100) else 0 end))-round(abs(coalesce(i.paid_amount,0))*100) balance,coalesce(paid.amount,0) payment_sum,coalesce(credits.amount,0) credit_sum from i left join credits on credits.invoice_id=i.id left join paid on paid.invoice_id=i.id),
 findings as (
 select 'blocked_orders' code,'review' severity,c.id::text ref,c.name label,concat(count(*),' הזמנות פתוחות; בדוק אם החסימה מכוונת') detail from c join o on o.customer_id=c.id where c.is_blocked and o.status not in ('הושלם','בוטל') group by c.id,c.name
-union all select 'high_debt','review',c.id::text,c.name,concat('חוב פתוח ',sum(greatest(positions.balance,0))/100) from c join positions on positions.customer_id=c.id where c.is_blocked is not true group by c.id,c.name having sum(greatest(positions.balance,0))>500000
+union all select 'high_debt','review',c.id::text,c.name,concat('חוב פתוח ',sum(greatest(positions.balance,0))/100) from c join positions on positions.customer_id=c.id where c.is_blocked is not true group by c.id,c.name having sum(greatest(positions.balance,0))>700000
 union all 
 select 'stock_negative','high',id::text,name,quantity::text from p where quantity<0
 union all select 'missing_price','review',id::text,name,concat('מק״ט ',sku,': קנייה ',coalesce(buy_price::text,'חסר'),', מכירה ',coalesce(sell_price::text,'חסר')) from p where is_active is true and (coalesce(buy_price,0)<=0 or coalesce(sell_price,0)<=0)
