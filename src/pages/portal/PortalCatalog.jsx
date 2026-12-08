@@ -377,7 +377,7 @@ export default function PortalCatalog() {
   // the raw variants it came from and the filter matches on all of them.
   const loadCategories = useCallback(async () => {
     const { data } = await supabase
-      .from("products")
+      .from("portal_products_safe")
       .select("category")
       .eq("is_active", true);
 
@@ -457,7 +457,7 @@ export default function PortalCatalog() {
         if (ids.length === 0) { phaseRef.current = "rest"; break; }
 
         let pq = supabase
-          .from("products")
+          .from("portal_products_safe")
           .select("id, name, sell_price, quantity, unit, image_url, category, description")
           .eq("is_active", true)
           .in("id", ids);
@@ -505,7 +505,7 @@ export default function PortalCatalog() {
         const from = sourceOffsetRef.current;
 
         let q = supabase
-          .from("products")
+          .from("portal_products_safe")
           .select("id, name, sell_price, quantity, unit, image_url, category, description")
           .eq("is_active", true)
           // Deterministic order, with id as a tiebreaker so equal names cannot
