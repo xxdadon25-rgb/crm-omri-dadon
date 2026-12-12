@@ -18,6 +18,7 @@ import { openPrivateDocument } from "@/lib/privateDocumentLinks";
 import { scopedProducts } from "@/lib/agentScope";
 import DeliveryModal from "@/components/suppliers/DeliveryModal";
 import SupplierQuotesModal from "@/components/suppliers/quotes/SupplierQuotesModal";
+import BulkSupplierInbox from "@/components/suppliers/quotes/BulkSupplierInbox";
 import ProductCatalogModal from "@/components/products/ProductCatalogModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -488,6 +489,7 @@ export default function Suppliers() {
       )}
 
       {/* Full-width price comparison below the supplier list. */}
+      <BulkSupplierInbox />
       <SupplierQuotesModal />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
