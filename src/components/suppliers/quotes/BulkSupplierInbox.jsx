@@ -3,9 +3,11 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/api/supabaseClient";
 import { isStaffUser } from "@/api/supplierQuotes";
 import { ACCEPTED, INBOX_BUCKET, listInbox, stageFile } from "./bulkSupplierInbox";
+import { loadReviews, scanInbox, isExcluded, needsScan } from "./supplierIntakeReview";
 import { toast } from "sonner";
 import { Upload, RefreshCw, FileText } from "lucide-react";
 
+const REVIEW_STATUS = { verified: "קובץ אומת", possible_duplicate: "חשד לכפילות — לבדיקה", confirmed_duplicate: "כפילות מאומתת", existing_document: "משויך למסמך קיים", read_error: "שגיאת קריאה — ניתן לנסות שוב" };
 const STATUS = { saved: "נשמר", duplicate: "כבר בתיקיית הקליטה", failed: "נכשל" };
 const sizeText = n => typeof n === "number" ? (n / 1024 / 1024).toFixed(2) + " MB" : "";
 export default function BulkSupplierInbox() {
@@ -13,6 +15,9 @@ export default function BulkSupplierInbox() {
   const lock = useRef(false);
   const [staff, setStaff] = useState(false);
   const [rows, setRows] = useState([]);
+  const [reviews, setReviews] = useState({});
+  const [showExcluded, setShowExcluded] = useState(false);
+  const [scanProgress, setScanProgress] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -27,16 +32,33 @@ export default function BulkSupplierInbox() {
       if (!(await isStaffUser())) { setStaff(false); return; }
       setStaff(true);
       setRows(await listInbox(supabase.storage.from(INBOX_BUCKET)));
+      setReviews(await loadReviews(supabase));
     } catch (e) { setError("לא ניתן לקרוא את תיקיית הקליטה: " + (e?.message || "")); }
     finally { setLoading(false); }
   }, []);
   useEffect(() => { reload(); }, [reload]);
+  const runScan = async (selected) => {
+    if (!(await isStaffUser())) throw new Error("אין הרשאה לבדיקה");
+    const bucket = supabase.storage.from(INBOX_BUCKET);
+    const current = await loadReviews(supabase);
+    const result = await scanInbox(supabase, bucket, selected ?? await listInbox(bucket), current, setScanProgress);
+    setReviews(result.reviews);
+    toast[result.failed ? "warning" : "success"]("נבדקו " + result.done + " קבצים; חשד לכפילות: " + result.possible + "; שגיאות: " + result.failed);
+  };
+  const check = async () => {
+    if (lock.current) return;
+    lock.current = true; setBusy(true); setError(""); setProgress(null);
+    try { await runScan(); }
+    catch (e) { setError("הבדיקה נעצרה: " + (e?.message || "שגיאה") + ". ניתן להמשיך מאותה נקודה."); }
+    finally { lock.current=false;setBusy(false);await reload(); }
+  };
   const upload = async (files) => {
     if (!files.length || lock.current) return;
     lock.current = true;
     setBusy(true);
     setError("");
     setOutcomes([]);
+    setScanProgress(null);
     setProgress({ done: 0, total: files.length });
     const results = [];
     try {
@@ -54,6 +76,7 @@ export default function BulkSupplierInbox() {
       const saved = results.filter(r => r.status === "saved").length;
       const failed = results.filter(r => r.status === "failed").length;
       toast[failed ? "warning" : "success"]("נשמרו " + saved + " קבצים; נכשלו " + failed);
+      if (saved) { const paths = new Set(results.filter(r => r.status === "saved").map(r => r.path)); await runScan((await listInbox(bucket)).filter(r => paths.has(r.path))); }
     } catch (e) { setError(e?.message || "הקליטה לא התחילה"); }
     finally { lock.current = false; setBusy(false); await reload(); }
   };
@@ -75,7 +98,10 @@ export default function BulkSupplierInbox() {
     } catch (e) { tab.close(); toast.error(e?.message || "פתיחת המסמך נכשלה"); }
   };
   if (!staff) return null;
-  const filtered = rows.filter(row => row.filename.toLowerCase().includes(search.toLowerCase()))
+  const excluded = rows.filter(row => isExcluded(reviews[row.path])).length;
+  const pending = rows.filter(row => needsScan(reviews[row.path])).length;
+  const flagged = rows.filter(row => reviews[row.path]?.state === "possible_duplicate").length;
+  const filtered = rows.filter(row => (showExcluded || !isExcluded(reviews[row.path])) && row.filename.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
   const visible = showAll ? filtered : filtered.slice(0, 30);
   return (
@@ -99,15 +125,22 @@ export default function BulkSupplierInbox() {
         </details>
       </div>}
       <div className="flex items-center justify-between gap-2 flex-wrap mt-5">
-        <strong>{rows.length} קבצים שמורים לבדיקה</strong>
+        <strong>{rows.length} קבצי מקור · {excluded} מחוץ לתור · {pending} ממתינים לסריקה · {flagged} חשדות לכפילות</strong>
         <Button variant="outline" size="sm" disabled={busy || loading} onClick={reload}><RefreshCw size={14} className="ml-2" /> רענן</Button>
       </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button disabled={busy || loading || !pending} onClick={check}>בדיקה מרוכזת ({pending})</Button>
+        <Button variant="outline" disabled={loading} onClick={() => setShowExcluded(v => !v)}>{showExcluded ? "הסתר כפילויות ומסמכים קיימים" : "הצג " + excluded + " קבצים מחוץ לתור"}</Button>
+      </div>
+      <p className="text-xs text-muted-foreground mt-2">הבדיקה מאמתת את הקובץ ומזהה דמיון בין תמונות. היא אינה מאמתת עדיין סכומים או מספרי חשבוניות. קבצים חשודים לא מוסרים אוטומטית. השאר את המסך פתוח בזמן הבדיקה; ניתן להמשיך לאחר הפסקה.</p>
+      {scanProgress && <div className="mt-2"><progress className="w-full" max={Math.max(1,scanProgress.total)} value={scanProgress.done} /><p className="text-sm">{scanProgress.done} מתוך {scanProgress.total} קבצים נסרקו</p></div>}
       <input className="border rounded-md p-2 w-full my-3 text-sm" placeholder="חיפוש לפי שם קובץ" value={search} onChange={e => setSearch(e.target.value)} />
       {!loading && !visible.length && <p className="text-sm text-muted-foreground">אין קבצים להצגה</p>}
       <div className="max-h-96 overflow-auto divide-y">
         {visible.map(row => <div key={row.key} className="flex items-center gap-3 py-2">
           <FileText size={16} className="shrink-0" />
-          <div className="min-w-0 flex-1"><div className="text-sm break-all">{row.filename}</div><div className="text-xs text-muted-foreground">{sizeText(row.size)} · {row.createdAt ? new Date(row.createdAt).toLocaleDateString("he-IL") : ""} · ממתין לבדיקה</div></div>
+          <div className="min-w-0 flex-1"><div className="text-sm break-all">{row.filename}</div><div className="text-xs text-muted-foreground">{sizeText(row.size)} · {row.createdAt ? new Date(row.createdAt).toLocaleDateString("he-IL") : ""} · {REVIEW_STATUS[reviews[row.path]?.state] || "ממתין לסריקה"}</div>{reviews[row.path]?.note && <div className="text-xs text-muted-foreground">{reviews[row.path].note}</div>}</div>
+          {reviews[row.path]?.keep_path && rows.some(r => r.path === reviews[row.path].keep_path) && <Button size="sm" variant="outline" onClick={() => open(rows.find(r => r.path === reviews[row.path].keep_path))}>מסמך דומה</Button>}
           <Button size="sm" variant="outline" onClick={() => open(row)}>הורד מקור</Button>
         </div>)}
       </div>
