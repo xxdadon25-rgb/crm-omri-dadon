@@ -4,12 +4,25 @@ import {REVIEW_TABLE} from "./supplierIntakeReview.js";
 export const DEEP_PREFIX = "בדיקת עומק:";
 export const needsDeepReview = r => r?.state === "possible_duplicate" && !String(r.note || "").startsWith(DEEP_PREFIX);
 
-// Only identical full-resolution decoded JPEG pixels are eligible for automatic
-// exclusion. Different pixels, formats or dimensions always remain in review.
+// Strict full-resolution JPEG comparison. Only near-identical images with
+// negligible noise in every local block may be excluded; all others stay visible.
 export function samePixels(a,b) {
   if(a.length!==b.length) return false;
   for(let i=0;i<a.length;i++) if(a[i]!==b[i]) return false;
   return true;
+}
+export function measureTile(a,b,w,h) {
+  let sum=0,max=0,localMax=0;
+  if(a.length!==b.length || a.length!==w*h*4) return {max:Infinity,sum:Infinity,localMax:Infinity};
+  for(let top=0;top<h;top+=32) for(let left=0;left<w;left+=32) {
+    let local=0,n=0;
+    for(let y=top;y<Math.min(top+32,h);y++) for(let x=left;x<Math.min(left+32,w);x++) {
+      const i=(y*w+x)*4;
+      for(let k=0;k<4;k++){const d=Math.abs(a[i+k]-b[i+k]);local+=d;max=Math.max(max,d);n++;}
+    }
+    sum+=local;localMax=Math.max(localMax,local/n);
+  }
+  return {sum,max,localMax};
 }
 async function openImage(bucket,row) {
   const {data,error}=await bucket.download(row.path);
@@ -32,7 +45,8 @@ export async function compareJpegs(bucket,a,b) {
     if(!first || !second) return {exact:false,note:"פורמט תמונה לא נתמך"};
     const x=first.img,y=second.img,W=x.naturalWidth,H=x.naturalHeight;
     if(!W||!H||W!==y.naturalWidth||H!==y.naturalHeight) return {exact:false,note:"מידות תמונה שונות — נדרש אימות תוכן"};
-    if(W*H>16000000) return {exact:false,note:"תמונה גדולה — נדרש אימות תוכן"};
+    if(W*H<500000 || W*H>16000000) return {exact:false,note:"תמונה גדולה — נדרש אימות תוכן"};
+    let sum=0;
     const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{willReadFrequently:true});
     if(!ctx) throw new Error("אין תמיכה בהשוואת תמונות");
     for(let top=0;top<H;top+=512) for(let left=0;left<W;left+=512){
@@ -41,9 +55,12 @@ export async function compareJpegs(bucket,a,b) {
       ctx.drawImage(x,left,top,w,h,0,0,w,h);
       const p=ctx.getImageData(0,0,w,h).data;
       ctx.clearRect(0,0,w,h);ctx.drawImage(y,left,top,w,h,0,0,w,h);
-      if(!samePixels(p,ctx.getImageData(0,0,w,h).data)) return {exact:false,note:"הפיקסלים אינם זהים — נדרש אימות מספר חשבונית"};
+      const stats=measureTile(p,ctx.getImageData(0,0,w,h).data,w,h);
+      if(stats.max>12 || stats.localMax>1.5) return {exact:false,note:"נמצא הבדל מקומי — נדרש אימות מספר חשבונית"};
+      sum+=stats.sum;
     }
-    return {exact:true,note:"כל הפיקסלים זהים ברזולוציה המקורית"};
+    if(sum/(W*H*4)>.015) return {exact:false,note:"נמצא הבדל חזותי — נדרש אימות מספר חשבונית"};
+    return {exact:true,note:sum===0?"כל הפיקסלים זהים ברזולוציה המקורית":"עותק חזותי זהה כמעט לחלוטין ברזולוציה המקורית (הבדלי דחיסה מזעריים בלבד)"};
   } finally {first?.dispose();second?.dispose();}
 }
 export async function verifyCandidates(client,bucket,rows,reviews,onProgress) {
