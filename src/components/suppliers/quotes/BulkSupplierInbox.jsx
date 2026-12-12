@@ -4,6 +4,7 @@ import { supabase } from "@/api/supabaseClient";
 import { isStaffUser } from "@/api/supplierQuotes";
 import { ACCEPTED, INBOX_BUCKET, listInbox, stageFile } from "./bulkSupplierInbox";
 import { loadReviews, scanInbox, isExcluded, needsScan } from "./supplierIntakeReview";
+import { needsDeepReview, verifyCandidates } from "./supplierIntakeDeepReview";
 import { toast } from "sonner";
 import { Upload, RefreshCw, FileText } from "lucide-react";
 
@@ -13,6 +14,9 @@ const sizeText = n => typeof n === "number" ? (n / 1024 / 1024).toFixed(2) + " M
 export default function BulkSupplierInbox() {
   const input = useRef(null);
   const lock = useRef(false);
+  const autoDeep = useRef(false);
+  const [deepProgress,setDeepProgress] = useState(null);
+  const [onlyFlagged,setOnlyFlagged] = useState(false);
   const [staff, setStaff] = useState(false);
   const [rows, setRows] = useState([]);
   const [reviews, setReviews] = useState({});
@@ -45,10 +49,29 @@ export default function BulkSupplierInbox() {
     setReviews(result.reviews);
     toast[result.failed ? "warning" : "success"]("נבדקו " + result.done + " קבצים; חשד לכפילות: " + result.possible + "; שגיאות: " + result.failed);
   };
+  const runDeep = async () => {
+    if (!(await isStaffUser())) throw new Error("אין הרשאה לבדיקה");
+    const bucket = supabase.storage.from(INBOX_BUCKET);
+    const result = await verifyCandidates(supabase,bucket,await listInbox(bucket),await loadReviews(supabase),setDeepProgress);
+    setReviews(result.reviews);
+    if(result.done) toast[result.failed?"warning":"success"]("נבדקו "+result.done+" חשדות; "+result.confirmed+" כפילויות חזותיות אומתו; "+result.failed+" לא נבדקו");
+  };
+  const checkDeep = async () => {
+    if(lock.current) return;
+    lock.current=true;setBusy(true);setError("");
+    try {await runDeep();}
+    catch(e){setError("בדיקת העומק נעצרה: "+(e?.message||"שגיאה")+". אפשר להמשיך מאותה נקודה.");}
+    finally {lock.current=false;setBusy(false);await reload();}
+  };
+  useEffect(() => {
+    if(!loading && staff && !busy && !autoDeep.current && Object.values(reviews).some(needsDeepReview)){
+      autoDeep.current=true;void checkDeep();
+    }
+  },[loading,staff,busy,reviews]);
   const check = async () => {
     if (lock.current) return;
     lock.current = true; setBusy(true); setError(""); setProgress(null);
-    try { await runScan(); }
+    try { await runScan(); await runDeep(); }
     catch (e) { setError("הבדיקה נעצרה: " + (e?.message || "שגיאה") + ". ניתן להמשיך מאותה נקודה."); }
     finally { lock.current=false;setBusy(false);await reload(); }
   };
@@ -76,7 +99,7 @@ export default function BulkSupplierInbox() {
       const saved = results.filter(r => r.status === "saved").length;
       const failed = results.filter(r => r.status === "failed").length;
       toast[failed ? "warning" : "success"]("נשמרו " + saved + " קבצים; נכשלו " + failed);
-      if (saved) { const paths = new Set(results.filter(r => r.status === "saved").map(r => r.path)); await runScan((await listInbox(bucket)).filter(r => paths.has(r.path))); }
+      if (saved) { const paths = new Set(results.filter(r => r.status === "saved").map(r => r.path)); await runScan((await listInbox(bucket)).filter(r => paths.has(r.path))); await runDeep(); }
     } catch (e) { setError(e?.message || "הקליטה לא התחילה"); }
     finally { lock.current = false; setBusy(false); await reload(); }
   };
@@ -101,7 +124,8 @@ export default function BulkSupplierInbox() {
   const excluded = rows.filter(row => isExcluded(reviews[row.path])).length;
   const pending = rows.filter(row => needsScan(reviews[row.path])).length;
   const flagged = rows.filter(row => reviews[row.path]?.state === "possible_duplicate").length;
-  const filtered = rows.filter(row => (showExcluded || !isExcluded(reviews[row.path])) && row.filename.toLowerCase().includes(search.toLowerCase()))
+  const deepPending = rows.filter(row => needsDeepReview(reviews[row.path])).length;
+  const filtered = rows.filter(row => (!onlyFlagged || reviews[row.path]?.state === "possible_duplicate") && (showExcluded || !isExcluded(reviews[row.path])) && row.filename.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
   const visible = showAll ? filtered : filtered.slice(0, 30);
   return (
@@ -130,9 +154,12 @@ export default function BulkSupplierInbox() {
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button disabled={busy || loading || !pending} onClick={check}>בדיקה מרוכזת ({pending})</Button>
+        <Button variant="outline" disabled={busy || loading || !deepPending} onClick={checkDeep}>בדיקת עומק ({deepPending})</Button>
+        <Button variant="outline" disabled={loading} onClick={()=>setOnlyFlagged(v=>!v)}>{onlyFlagged?"הצג כל הקבצים":"רק חשדות ("+flagged+")"}</Button>
         <Button variant="outline" disabled={loading} onClick={() => setShowExcluded(v => !v)}>{showExcluded ? "הסתר כפילויות ומסמכים קיימים" : "הצג " + excluded + " קבצים מחוץ לתור"}</Button>
       </div>
-      <p className="text-xs text-muted-foreground mt-2">הבדיקה מאמתת את הקובץ ומזהה דמיון בין תמונות. היא אינה מאמתת עדיין סכומים או מספרי חשבוניות. קבצים חשודים לא מוסרים אוטומטית. השאר את המסך פתוח בזמן הבדיקה; ניתן להמשיך לאחר הפסקה.</p>
+      <p className="text-xs text-muted-foreground mt-2">הבדיקה מאמתת את הקובץ ומזהה דמיון בין תמונות. היא אינה מאמתת עדיין סכומים או מספרי חשבוניות. בדיקת העומק משווה תמונות בגודל המקורי ומסמנת רק עותקים חזותיים כמעט זהים. חשדות אחרים נשארים לבדיקה. שום קובץ לא נמחק. השאר את המסך פתוח בזמן הבדיקה; ניתן להמשיך לאחר הפסקה.</p>
+      {deepProgress && <div className="mt-2"><progress className="w-full" max={Math.max(1,deepProgress.total)} value={deepProgress.done}/><p className="text-sm">בדיקת עומק: {deepProgress.done} מתוך {deepProgress.total} חשדות נבדקו</p></div>}
       {scanProgress && <div className="mt-2"><progress className="w-full" max={Math.max(1,scanProgress.total)} value={scanProgress.done} /><p className="text-sm">{scanProgress.done} מתוך {scanProgress.total} קבצים נסרקו</p></div>}
       <input className="border rounded-md p-2 w-full my-3 text-sm" placeholder="חיפוש לפי שם קובץ" value={search} onChange={e => setSearch(e.target.value)} />
       {!loading && !visible.length && <p className="text-sm text-muted-foreground">אין קבצים להצגה</p>}
