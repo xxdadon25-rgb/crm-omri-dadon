@@ -6,7 +6,9 @@ import { ACCEPTED, INBOX_BUCKET, listInbox, stageFile } from "./bulkSupplierInbo
 import { loadReviews, scanInbox, isExcluded, needsScan } from "./supplierIntakeReview";
 import { needsDeepReview, verifyCandidates } from "./supplierIntakeDeepReview";
 import { toast } from "sonner";
-import { Upload, RefreshCw, FileText } from "lucide-react";
+import { Upload, RefreshCw, FileText, Download } from "lucide-react";
+
+import { EXPORT_HASH_PREFIX, selectExportRows, buildInboxZip } from "./supplierInboxExport";
 
 const REVIEW_STATUS = { verified: "קובץ אומת", possible_duplicate: "חשד לכפילות — לבדיקה", confirmed_duplicate: "כפילות מאומתת", existing_document: "משויך למסמך קיים", read_error: "שגיאת קריאה — ניתן לנסות שוב" };
 const STATUS = { saved: "נשמר", duplicate: "כבר בתיקיית הקליטה", failed: "נכשל" };
@@ -29,6 +31,23 @@ export default function BulkSupplierInbox() {
   const [outcomes, setOutcomes] = useState([]);
   const [search, setSearch] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [exportIds, setExportIds] = useState(() => window.location.hash.startsWith(EXPORT_HASH_PREFIX)
+    ? window.location.hash.slice(EXPORT_HASH_PREFIX.length) : "");
+  const [exportProgress, setExportProgress] = useState(null);
+  const exportSection = useRef(null);
+  useEffect(() => {
+    if (staff && !loading && window.location.hash.startsWith(EXPORT_HASH_PREFIX)) {
+      exportSection.current?.scrollIntoView({ block: "center" });
+    }
+  }, [staff, loading]);
+  useEffect(() => {
+    const onHash = () => {
+      if (window.location.hash.startsWith(EXPORT_HASH_PREFIX)) setExportIds(window.location.hash.slice(EXPORT_HASH_PREFIX.length));
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
   const reload = useCallback(async () => {
     setLoading(true);
     try {
@@ -109,6 +128,22 @@ export default function BulkSupplierInbox() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [busy]);
+  const exportZip = async (selection) => {
+    if (lock.current) return;
+    lock.current = true; setBusy(true); setError("");
+    try {
+      if (!(await isStaffUser())) throw new Error("אין הרשאה להורדת מסמכים");
+      const bytes = await buildInboxZip(supabase.storage.from(INBOX_BUCKET), selection(), setExportProgress);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "supplier-originals-" + new Date().toISOString().slice(0,10) + ".zip";
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast.success("קובץ ZIP מוכן להורדה");
+    } catch (e) { setError(e?.message || "ההורדה נכשלה"); }
+    finally { lock.current = false; setBusy(false); setExportProgress(null); }
+  };
   const open = async (row) => {
     // Open immediately to avoid browsers blocking a popup after an async request.
     const tab = window.open("about:blank", "_blank");
@@ -163,6 +198,18 @@ export default function BulkSupplierInbox() {
       {scanProgress && <div className="mt-2"><progress className="w-full" max={Math.max(1,scanProgress.total)} value={scanProgress.done} /><p className="text-sm">{scanProgress.done} מתוך {scanProgress.total} קבצים נסרקו</p></div>}
       <input className="border rounded-md p-2 w-full my-3 text-sm" placeholder="חיפוש לפי שם קובץ" value={search} onChange={e => setSearch(e.target.value)} />
       {!loading && !visible.length && <p className="text-sm text-muted-foreground">אין קבצים להצגה</p>}
+      <div className="border rounded-lg p-3 mb-3 space-y-2" id="supplier-export" ref={exportSection}>
+        <h3 className="font-semibold text-sm flex items-center gap-2"><Download size={16} /> הורדת קבצים מרוכזת (ZIP)</h3>
+        <textarea className="border rounded-md p-2 w-full text-sm" rows={2} dir="ltr"
+          aria-label="מזהי קבצים להורדה" placeholder="מזהי קבצים (אופציונלי; הפרד בפסיק)"
+          disabled={busy || loading} value={exportIds} onChange={e => setExportIds(e.target.value)} />
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy || loading || !exportIds.trim()} onClick={() => exportZip(() => selectExportRows(rows, exportIds))}>הורד קבצים נבחרים ב-ZIP</Button>
+          <Button variant="outline" disabled={busy || loading || !filtered.length} onClick={() => exportZip(() => filtered)}>הורד תוצאות סינון ({filtered.length})</Button>
+        </div>
+        <p className="text-xs text-muted-foreground">עד 100 קבצים או 80MB בכל הורדה. מסמכי המקור נשמרים ללא שינוי. השאר את המסך פתוח עד להורדה.</p>
+        {exportProgress && <div role="status"><progress className="w-full" max={exportProgress.total} value={exportProgress.done}/><p className="text-sm">{exportProgress.done} מתוך {exportProgress.total} קבצים מוכנים</p></div>}
+      </div>
       <div className="max-h-96 overflow-auto divide-y">
         {visible.map(row => <div key={row.key} className="flex items-center gap-3 py-2">
           <FileText size={16} className="shrink-0" />
