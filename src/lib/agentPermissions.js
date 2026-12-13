@@ -38,6 +38,7 @@ export const AGENT_FORBIDDEN_ROUTE_PATHS = Object.freeze([
   // stock intake, business configuration, other people's access, or the
   // cross-business console. Nothing here is the reason an agent cannot change
   // a price or see a margin — the database is.
+  "/inventory-count",      // owner-only stock count and valuation
   "/import-products",      // product import
   "/suppliers",            // supplier records and purchasing
   "/expenses",

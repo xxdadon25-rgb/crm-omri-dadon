@@ -22,7 +22,7 @@ import { supabase } from "@/api/supabaseClient";
 import { useAuth } from "@/lib/AuthContext";
 import { agentUiCaps } from "@/lib/agentPermissions";
 import { scopedProducts } from "@/lib/agentScope";
-import { Plus, Search, Trash2, Pencil, AlertTriangle, Download, Upload, BarChart3 } from "lucide-react";
+import { Plus, Search, Trash2, Pencil, AlertTriangle, Download, Upload, BarChart3, ClipboardList } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useNavigate } from "react-router-dom";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -438,6 +438,7 @@ export default function Inventory() {
             onMouseLeave={e => e.currentTarget.style.background = "#FFFFFF"}>
             <BarChart3 style={{ width: 15, height: 15 }} /> לוח בקרה
           </button>
+          {crmRole === "manager" && <button style={{ ...outlineBtn, color: "#fff", background: "#F5885E" }} onClick={() => navigate("/inventory-count")}><ClipboardList size={16} /> ספירת מלאי</button>}
           {caps.canImportExport && <label style={{ ...outlineBtn, cursor: "pointer" }}
             onMouseEnter={e => e.currentTarget.style.background = "#F8F8FA"}
             onMouseLeave={e => e.currentTarget.style.background = "#FFFFFF"}>
