@@ -44,6 +44,7 @@ const InvoicePDFPreview = lazy(() => import("@/pages/InvoicePDFPreview"));
 
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Inventory = lazy(() => import("@/pages/Inventory"));
+const InventoryCount = lazy(() => import("@/pages/InventoryCount"));
 const InventoryDashboard = lazy(() => import("@/pages/InventoryDashboard"));
 const ProductCatalog = lazy(() => import("@/pages/ProductCatalog"));
 const ImportProducts = lazy(() => import("@/pages/ImportProducts"));
@@ -142,6 +143,7 @@ const AuthenticatedApp = () => {
           <Route element={<SuspendedOutlet />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/inventory" element={<Inventory />} />
+          <Route path="/inventory-count" element={<InventoryCount />} />
           <Route path="/inventory-dashboard" element={<InventoryDashboard />} />
           <Route path="/customers" element={<Customers />} />
           <Route path="/customers/:id" element={<CustomerProfile />} />
