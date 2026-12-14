@@ -17,7 +17,7 @@ export function countValuation(line) {
 }
 const esc = s => String(s ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 function sheet(rows) {
-  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews><cols><col min="1" max="1" width="45" customWidth="1"/><col min="2" max="12" width="19" customWidth="1"/></cols><sheetData>'+rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((v,j)=>{const ref=String.fromCharCode(65+j)+(i+1);return typeof v==="number"&&Number.isFinite(v)?'<c r="'+ref+'"><v>'+v+'</v></c>':'<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+esc(v)+'</t></is></c>';}).join("")+'</row>').join("")+'</sheetData></worksheet>';
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews><cols><col min="1" max="1" width="45" customWidth="1"/><col min="2" max="10" width="19" customWidth="1"/></cols><sheetData>'+rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((v,j)=>{const ref=String.fromCharCode(65+j)+(i+1);return typeof v==="number"&&Number.isFinite(v)?'<c r="'+ref+'"><v>'+v+'</v></c>':'<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+esc(v)+'</t></is></c>';}).join("")+'</row>').join("")+'</sheetData></worksheet>';
 }
 export function buildCountWorkbook(session, lines) {
   const included=lines.filter(l=>l.counted_qty!=null);
@@ -31,9 +31,9 @@ export function buildCountWorkbook(session, lines) {
     ["מוצרים שנספרו",included.length,"מתוך",lines.length],
     ["סה״כ שווי מחושב (כולל בסיס לא מאומת)",total],
     ["שורות שדורשות בדיקת מחיר/יחידה",uncertain],
-    ["מחירי קנייה כפי שנשמרו בתחילת הספירה; שווי מחושב רק למוצרים שנספרו. יש לאמת בסיס מחיר מול רואה החשבון."],
-    ["מוצר","מק״ט","ברקוד","קטגוריה","יחידת מלאי","כמות במערכת","כמות שנספרה","פער","מחיר קנייה רשום","מחיר ליחידת מלאי","שווי מלאי","בדיקת בסיס מחיר"],
-    ...included.map((l,i)=>[l.name,l.sku||"",l.barcode||"",l.category||"",l.unit||"",Number(l.system_qty),Number(l.counted_qty),Number(l.counted_qty)-Number(l.system_qty),l.buy_price==null?"":Number(l.buy_price),vals[i].unitPrice??"",vals[i].value??"",vals[i].note])
+    ["כמויות לפי הספירה בפועל במועד הסיום; מחירי הקנייה כפי שנשמרו בספירה. יש לאמת בסיס מחיר לפני שימוש בשווי הסופי."],
+    ["מוצר","מק״ט","ברקוד","קטגוריה","יחידת מלאי","כמות שנספרה בפועל","מחיר קנייה רשום","מחיר ליחידת מלאי","שווי מלאי","בדיקת בסיס מחיר"],
+    ...included.map((l,i)=>[l.name,l.sku||"",l.barcode||"",l.category||"",l.unit||"",Number(l.counted_qty),l.buy_price==null?"":Number(l.buy_price),vals[i].unitPrice??"",vals[i].value??"",vals[i].note])
   ];
   const files={
     "[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
